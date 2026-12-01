@@ -1100,7 +1100,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
 
                   {isEditing && (
                     <foreignObject
-                      x={nodeX - 200}
+                      x={Math.max(4, nodeX - 200)}
                       y={nodeY - 15}
                       width={250}
                       height={35}

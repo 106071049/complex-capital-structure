@@ -20,6 +20,9 @@ import {
   FileSpreadsheet,
   SlidersHorizontal,
   Presentation,
+  Undo2,
+  Redo2,
+  Info,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -46,6 +49,12 @@ import {
 } from "@/lib/export-utils"
 
 type TabId = 'settings' | 'precase' | 'calculation'
+
+type Snapshot = { precase: ChartConfig; calculation: ChartConfig }
+
+// Work in progress is kept in the browser so a reload does not lose it
+const STORAGE_KEY = 'complex-capital-structure:autosave:v1'
+const SAMPLE_LAYERS_JSON = JSON.stringify(defaultChartConfig.layers)
 
 const PREVIEW_PADDING = 24
 const MIN_ZOOM = 0.1
@@ -87,11 +96,82 @@ export default function TriangleBuilderPage() {
   const [showBreakpoints, setShowBreakpoints] = useState(true)
   const [hideLabelsInput, setHideLabelsInput] = useState<string>('0')
 
+  // ----- Undo / redo of chart edits (both modes share one timeline) -----
+  const latestRef = useRef<Snapshot>({ precase: precaseConfig, calculation: calculationConfig })
+  latestRef.current = { precase: precaseConfig, calculation: calculationConfig }
+  const historyRef = useRef<{ past: Snapshot[]; future: Snapshot[]; lastPush: number }>({ past: [], future: [], lastPush: 0 })
+  const [historySize, setHistorySize] = useState({ past: 0, future: 0 })
+
+  // Remember the state before an edit. Edits arriving in quick succession
+  // (typing in a field) are merged into a single undo step.
+  const recordHistory = useCallback(() => {
+    const history = historyRef.current
+    const now = Date.now()
+    if (now - history.lastPush > 400) {
+      history.past.push(latestRef.current)
+      if (history.past.length > 100) history.past.shift()
+      history.lastPush = now
+    }
+    history.future = []
+    setHistorySize({ past: history.past.length, future: 0 })
+  }, [])
+
+  const updatePrecaseConfig = useCallback((next: ChartConfig) => {
+    recordHistory()
+    setPrecaseConfig(next)
+  }, [recordHistory])
+
+  const updateCalculationConfig = useCallback((next: ChartConfig) => {
+    recordHistory()
+    setCalculationConfig(next)
+  }, [recordHistory])
+
+  const undo = useCallback(() => {
+    const history = historyRef.current
+    const previous = history.past.pop()
+    if (!previous) return
+    history.future.push(latestRef.current)
+    history.lastPush = 0
+    setPrecaseConfig(previous.precase)
+    setCalculationConfig(previous.calculation)
+    setHistorySize({ past: history.past.length, future: history.future.length })
+  }, [])
+
+  const redo = useCallback(() => {
+    const history = historyRef.current
+    const next = history.future.pop()
+    if (!next) return
+    history.past.push(latestRef.current)
+    history.lastPush = 0
+    setPrecaseConfig(next.precase)
+    setCalculationConfig(next.calculation)
+    setHistorySize({ past: history.past.length, future: history.future.length })
+  }, [])
+
+  // Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl/Cmd+Y. Text fields keep their own undo while focused.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      const key = e.key.toLowerCase()
+      if (key !== 'z' && key !== 'y') return
+      const target = e.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
+      e.preventDefault()
+      if (key === 'y' || e.shiftKey) {
+        redo()
+      } else {
+        undo()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [undo, redo])
+
   // Get current mode's config and setters based on active tab or previous mode
   const getCurrentMode = () => activeTab === 'settings' ? previousMode : (activeTab === 'precase' || activeTab === 'calculation' ? activeTab : 'precase')
   const currentMode = getCurrentMode()
   const config = currentMode === 'precase' ? precaseConfig : calculationConfig
-  const setConfig = currentMode === 'precase' ? setPrecaseConfig : setCalculationConfig
+  const setConfig = currentMode === 'precase' ? updatePrecaseConfig : updateCalculationConfig
   const labelPositions = currentMode === 'precase' ? precaseLabelPositions : calculationLabelPositions
   const setLabelPositions = currentMode === 'precase' ? setPrecaseLabelPositions : setCalculationLabelPositions
   const nodeValuePositions = currentMode === 'precase' ? precaseNodeValuePositions : calculationNodeValuePositions
@@ -233,6 +313,86 @@ export default function TriangleBuilderPage() {
     }
     setCalculationLabelPositions({})
   }, [calculationConfig.layers.length])
+
+  // ----- Autosave: restore the previous session on load, then save every change -----
+  const [hydrated, setHydrated] = useState(false)
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY)
+      if (raw) {
+        const saved = JSON.parse(raw)
+        const restore = (
+          mode: 'precase' | 'calculation',
+          applyConfig: (config: ChartConfig) => void,
+          applyLabels: (positions: Record<string, { x: number; y: number }>) => void,
+          applyNodeValues: (positions: Record<string, { x: number; y: number }>) => void
+        ) => {
+          const restored = saved?.[mode] ? importFromJSON(JSON.stringify(saved[mode])) : null
+          if (!restored) return
+          const { layout, ...chartConfig } = restored
+          // The layer-count effect above would wipe the restored label positions
+          if (chartConfig.layers.length !== defaultChartConfig.layers.length) {
+            skipLabelResetRef.current[mode] = true
+          }
+          applyConfig(chartConfig)
+          applyLabels(layout?.labelPositions ?? {})
+          applyNodeValues(layout?.nodeValuePositions ?? {})
+        }
+        restore('precase', setPrecaseConfig, setPrecaseLabelPositions, setPrecaseNodeValuePositions)
+        restore('calculation', setCalculationConfig, setCalculationLabelPositions, setCalculationNodeValuePositions)
+      }
+    } catch (error) {
+      console.error("Failed to restore autosave:", error)
+    }
+    setHydrated(true)
+  }, [])
+
+  useEffect(() => {
+    if (!hydrated) return
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            precase: {
+              ...precaseConfig,
+              layout: { labelPositions: precaseLabelPositions, nodeValuePositions: precaseNodeValuePositions },
+            },
+            calculation: {
+              ...calculationConfig,
+              layout: { labelPositions: calculationLabelPositions, nodeValuePositions: calculationNodeValuePositions },
+            },
+          })
+        )
+      } catch (error) {
+        console.error("Failed to autosave:", error)
+      }
+    }, 400)
+    return () => window.clearTimeout(timer)
+  }, [
+    hydrated,
+    precaseConfig,
+    calculationConfig,
+    precaseLabelPositions,
+    calculationLabelPositions,
+    precaseNodeValuePositions,
+    calculationNodeValuePositions,
+  ])
+
+  // Put the current mode back to the built-in sample (can be undone)
+  const handleReset = () => {
+    const confirmed = window.confirm(
+      `要把「${currentMode === 'precase' ? '案前釐清模式' : '引入計算檔模式'}」的圖表重設為範例嗎？\n重設後仍可按「復原」取回。`
+    )
+    if (!confirmed) return
+    setConfig(defaultChartConfig)
+    setLabelPositions({})
+    setNodeValuePositions({})
+  }
+
+  // Calculation file mode still showing the built-in sample (nothing uploaded yet)
+  const isCalculationSample =
+    currentMode === 'calculation' && JSON.stringify(calculationConfig.layers) === SAMPLE_LAYERS_JSON
 
   // Check if total layer percentages exceed 100%
   const checkTotalPercentage = (): boolean => {
@@ -417,6 +577,17 @@ export default function TriangleBuilderPage() {
 
         <div className="flex items-center gap-2 shrink-0">
           <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleReset}
+            className="text-xs text-muted-foreground hover:text-foreground"
+            title="把目前模式的圖表重設為範例"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            重設
+          </Button>
+
+          <Button
             variant="outline"
             size="sm"
             onClick={handleImportJSON}
@@ -507,14 +678,18 @@ export default function TriangleBuilderPage() {
 
           {/* Mode panels stay mounted so switching tabs keeps their state (e.g. an uploaded Excel file) */}
           <div className={activeTab === 'precase' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
-            <DraggableSegmentPanel config={precaseConfig} onChange={setPrecaseConfig} />
+            <DraggableSegmentPanel config={precaseConfig} onChange={updatePrecaseConfig} />
           </div>
           <div className={activeTab === 'calculation' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
-            <CalculationFilePanel config={calculationConfig} onChange={setCalculationConfig} />
+            <CalculationFilePanel config={calculationConfig} onChange={updateCalculationConfig} />
           </div>
           {activeTab === 'settings' && (
             <div className="flex-1 min-h-0 flex flex-col">
-              <ControlPanel config={config} onChange={setConfig} />
+              <ControlPanel
+                config={config}
+                onChange={setConfig}
+                modeLabel={currentMode === 'precase' ? '案前釐清模式' : '引入計算檔模式'}
+              />
             </div>
           )}
 
@@ -538,6 +713,31 @@ export default function TriangleBuilderPage() {
           {/* Toolbar */}
           <div className="flex items-center justify-between gap-3 px-3 h-12 border-b border-border bg-card shrink-0 overflow-x-auto">
             <div className="flex items-center gap-1 shrink-0">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+                title="復原 (Ctrl+Z)"
+                aria-label="復原"
+                disabled={historySize.past === 0}
+                onClick={undo}
+              >
+                <Undo2 className="h-4 w-4" />
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+                title="重做 (Ctrl+Shift+Z)"
+                aria-label="重做"
+                disabled={historySize.future === 0}
+                onClick={redo}
+              >
+                <Redo2 className="h-4 w-4" />
+              </Button>
+
+              <div className="mx-1.5 h-5 w-px bg-border" />
+
               <Button
                 size="sm"
                 variant="ghost"
@@ -665,6 +865,13 @@ export default function TriangleBuilderPage() {
               </Button>
             </div>
           </div>
+
+          {isCalculationSample && (
+            <div className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800 shrink-0">
+              <Info className="h-3.5 w-3.5 shrink-0" />
+              目前顯示的是範例資料。請在左側上傳 Excel 計算檔，圖表會自動換成檔案中的層級與商品。
+            </div>
+          )}
 
           {/* Chart Container */}
           <div

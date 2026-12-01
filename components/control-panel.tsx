@@ -8,6 +8,7 @@ import type { ChartConfig } from "@/lib/chart-types"
 interface ControlPanelProps {
   config: ChartConfig
   onChange: (config: ChartConfig) => void
+  modeLabel?: string
 }
 
 function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
@@ -31,7 +32,7 @@ function SwitchRow({ label, checked, onChange }: { label: string; checked: boole
   )
 }
 
-export function ControlPanel({ config, onChange }: ControlPanelProps) {
+export function ControlPanel({ config, onChange, modeLabel }: ControlPanelProps) {
   const updateCanvas = (key: keyof ChartConfig["canvas"], value: number) => {
     onChange({
       ...config,
@@ -78,6 +79,11 @@ export function ControlPanel({ config, onChange }: ControlPanelProps) {
 
   return (
     <div className="h-full overflow-y-auto p-3 space-y-3">
+      {modeLabel && (
+        <p className="rounded-md bg-muted/60 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+          以下設定只套用在「<span className="font-medium text-foreground">{modeLabel}</span>」的圖表，另一個模式有自己的一份設定。
+        </p>
+      )}
       <Section title="畫布" description="匯出圖片（1x）的像素尺寸。畫布越大，文字相對越小。">
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
