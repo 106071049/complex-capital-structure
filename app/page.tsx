@@ -3,12 +3,30 @@
 import React, { useState, useRef, useCallback, useEffect } from "react"
 import { toast } from "sonner"
 
-import { Download, Upload, FileJson, ImageIcon, FileCode } from "lucide-react"
+import {
+  Download,
+  Upload,
+  FileJson,
+  ImageIcon,
+  FileCode,
+  ChevronDown,
+  Eye,
+  EyeOff,
+  RotateCcw,
+  Minus,
+  Plus,
+  Maximize,
+  Layers,
+  FileSpreadsheet,
+  SlidersHorizontal,
+  Presentation,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
@@ -27,27 +45,48 @@ import {
   downloadPNG,
 } from "@/lib/export-utils"
 
+type TabId = 'settings' | 'precase' | 'calculation'
+
+const PREVIEW_PADDING = 24
+const MIN_ZOOM = 0.1
+const MAX_ZOOM = 3
+
+const TABS: { id: TabId; label: string; Icon: typeof Layers }[] = [
+  { id: 'precase', label: '案前釐清', Icon: Layers },
+  { id: 'calculation', label: '引入計算檔', Icon: FileSpreadsheet },
+  { id: 'settings', label: '圖表設定', Icon: SlidersHorizontal },
+]
+
+const toolbarToggleClass = (active: boolean) =>
+  `h-8 gap-1.5 px-2.5 text-xs font-medium ${
+    active
+      ? 'bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary'
+      : 'text-muted-foreground hover:text-foreground'
+  }`
+
 export default function TriangleBuilderPage() {
   // Separate configs for each mode
   const [precaseConfig, setPrecaseConfig] = useState<ChartConfig>(defaultChartConfig)
   const [calculationConfig, setCalculationConfig] = useState<ChartConfig>(defaultChartConfig)
-  
+
   // Separate label positions for each mode
   const [precaseLabelPositions, setPrecaseLabelPositions] = useState<Record<string, { x: number; y: number }>>({})
   const [calculationLabelPositions, setCalculationLabelPositions] = useState<Record<string, { x: number; y: number }>>({})
-  
+
   // Separate node value positions for each mode
   const [precaseNodeValuePositions, setPrecaseNodeValuePositions] = useState<Record<string, { x: number; y: number }>>({})
   const [calculationNodeValuePositions, setCalculationNodeValuePositions] = useState<Record<string, { x: number; y: number }>>({})
-  
+
   const [sidebarWidth, setSidebarWidth] = useState(420)
   const [isResizing, setIsResizing] = useState(false)
   const [zoom, setZoom] = useState(1.0)
-  const [activeTab, setActiveTab] = useState<'settings' | 'precase' | 'calculation'>('precase')
+  const [zoomMode, setZoomMode] = useState<'fit' | 'manual'>('fit')
+  const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 })
+  const [activeTab, setActiveTab] = useState<TabId>('precase')
   const [previousMode, setPreviousMode] = useState<'precase' | 'calculation'>('precase')
   const [showBreakpoints, setShowBreakpoints] = useState(true)
   const [hideLabelsInput, setHideLabelsInput] = useState<string>('0')
-  
+
   // Get current mode's config and setters based on active tab or previous mode
   const getCurrentMode = () => activeTab === 'settings' ? previousMode : (activeTab === 'precase' || activeTab === 'calculation' ? activeTab : 'precase')
   const currentMode = getCurrentMode()
@@ -57,14 +96,14 @@ export default function TriangleBuilderPage() {
   const setLabelPositions = currentMode === 'precase' ? setPrecaseLabelPositions : setCalculationLabelPositions
   const nodeValuePositions = currentMode === 'precase' ? precaseNodeValuePositions : calculationNodeValuePositions
   const setNodeValuePositions = currentMode === 'precase' ? setPrecaseNodeValuePositions : setCalculationNodeValuePositions
-  
+
   // Sync hideLabelsInput with config.hideLabelsBelow
   useEffect(() => {
     setHideLabelsInput(String(config.hideLabelsBelow || 0))
   }, [config.hideLabelsBelow])
 
   // Handle tab change and track previous mode
-  const handleTabChange = (tab: 'settings' | 'precase' | 'calculation') => {
+  const handleTabChange = (tab: TabId) => {
     // If switching from precase or calculation to settings, remember the mode
     if ((activeTab === 'precase' || activeTab === 'calculation') && tab === 'settings') {
       setPreviousMode(activeTab)
@@ -83,12 +122,77 @@ export default function TriangleBuilderPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const sidebarRef = useRef<HTMLElement>(null)
   const isResizingRef = useRef(false)
+  const previewRef = useRef<HTMLDivElement>(null)
+
+  // Chart's native pixel size. The SVG is always rendered at this size and only
+  // scaled with CSS, so exports are unaffected by the preview zoom.
+  const chartWidth = config.canvas.width
+  const chartHeight = config.canvas.height * (config.displayMode === 'tall' ? 2.5 : 1)
+
+  // Zoom level at which the whole chart is visible in the preview area
+  const fitZoom = (() => {
+    const availableWidth = previewSize.width - PREVIEW_PADDING * 2
+    const availableHeight = previewSize.height - PREVIEW_PADDING * 2
+    if (availableWidth <= 0 || availableHeight <= 0 || chartWidth <= 0 || chartHeight <= 0) return 0.5
+    const fit = Math.min(availableWidth / chartWidth, availableHeight / chartHeight)
+    return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, fit))
+  })()
+  const effectiveZoom = zoomMode === 'fit' ? fitZoom : zoom
+  const effectiveZoomRef = useRef(effectiveZoom)
+  effectiveZoomRef.current = effectiveZoom
+
+  const applyZoom = useCallback((next: number) => {
+    setZoom(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(next * 100) / 100)))
+    setZoomMode('manual')
+  }, [])
+
+  // Step to the next / previous multiple of 10%
+  const stepZoom = (direction: 1 | -1) => {
+    const current = Math.round(effectiveZoom * 100)
+    const next = direction === 1 ? Math.floor(current / 10) * 10 + 10 : Math.ceil(current / 10) * 10 - 10
+    applyZoom(next / 100)
+  }
+
+  // Track the preview area's size so "fit" follows window / sidebar resizing
+  useEffect(() => {
+    const el = previewRef.current
+    if (!el) return
+    const update = () => setPreviewSize({ width: el.clientWidth, height: el.clientHeight })
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  // Ctrl / Cmd + wheel zooms the preview
+  useEffect(() => {
+    const el = previewRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1
+      applyZoom(effectiveZoomRef.current * factor)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [applyZoom])
+
+  const commitHideLabels = () => {
+    const value = parseFloat(hideLabelsInput) || 0
+    const clampedValue = Math.max(0, Math.min(100, value))
+    setConfig({
+      ...config,
+      hideLabelsBelow: clampedValue
+    })
+    setHideLabelsInput(String(clampedValue))
+  }
 
   // Clear label positions when layers change to prevent misalignment
   useEffect(() => {
     setPrecaseLabelPositions({})
   }, [precaseConfig.layers.length])
-  
+
   useEffect(() => {
     setCalculationLabelPositions({})
   }, [calculationConfig.layers.length])
@@ -145,13 +249,13 @@ export default function TriangleBuilderPage() {
       try {
         const { exportToPPT } = await import("@/lib/export-utils")
         await exportToPPT(svgRef.current, "allocation-chart.pptx")
-        toast.success("PPT 導出成功", {
+        toast.success("PPT 匯出成功", {
           description: "文件已保存到下載資料夾",
           duration: 3000,
         })
       } catch (error) {
         console.error("Failed to export PPT:", error)
-        toast.error("導出 PPT 失敗", {
+        toast.error("匯出 PPT 失敗", {
           description: "請稍後再試",
           duration: 3000,
         })
@@ -203,15 +307,15 @@ export default function TriangleBuilderPage() {
         setConfig(importedConfig)
         // Clear label positions when importing new config
         setLabelPositions({})
-        
+
         const layerCount = importedConfig.layers.length
-        
-        toast.success("複雜股權結構成功導入", {
+
+        toast.success("複雜股權結構成功匯入", {
           description: `層級數：${layerCount}`,
           duration: 4000,
         })
       } else {
-        toast.error("導入失敗", {
+        toast.error("匯入失敗", {
           description: "配置文件格式不正確，請確保文件是有效的 JSON 格式",
           duration: 4000,
         })
@@ -230,155 +334,83 @@ export default function TriangleBuilderPage() {
   return (
     <div className="flex flex-col h-screen bg-background">
       {/* Header */}
-      <header className="flex items-center justify-between px-4 py-3 border-b border-border bg-card">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
+      <header className="flex items-center justify-between gap-4 px-5 h-14 border-b border-border bg-card shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center shrink-0">
             <svg
               viewBox="0 0 24 24"
               fill="none"
               className="w-5 h-5 text-primary-foreground"
             >
               <path
-                d="M3 20L12 4L21 20H3Z"
+                d="M3 20L21 4V20H3Z"
                 stroke="currentColor"
                 strokeWidth="2"
                 strokeLinejoin="round"
               />
+              <path d="M12 20V12" stroke="currentColor" strokeWidth="1.5" opacity="0.6" />
             </svg>
           </div>
-          <div>
-            <h1 className="text-lg font-semibold text-foreground">
+          <div className="min-w-0">
+            <h1 className="text-[15px] font-semibold leading-tight text-foreground truncate">
               複雜資本結構
             </h1>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs leading-tight text-muted-foreground truncate">
               協助釐清複雜的股權結構
             </p>
           </div>
+          <span className="hidden md:inline-flex items-center ml-2 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground whitespace-nowrap">
+            {currentMode === 'precase' ? '案前釐清模式' : '引入計算檔模式'}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button 
-            size="sm" 
-            variant="outline" 
-            className="text-xs" 
-            onClick={() => {
-              if (currentMode === 'precase') {
-                setPrecaseLabelPositions({})
-              } else {
-                setCalculationLabelPositions({})
-              }
-            }}
-          >
-            文字回到原位
-          </Button>
-          
-          <Button 
-            size="sm" 
-            variant={showBreakpoints ? "outline" : "default"} 
-            className="text-xs" 
-            onClick={() => setShowBreakpoints(!showBreakpoints)}
-          >
-            {showBreakpoints ? "隱藏Breakpoint點" : "顯示Breakpoint點"}
-          </Button>
-          
-          <Button 
-            size="sm" 
-            variant={config.legend.enabled ? "outline" : "default"} 
-            className="text-xs" 
-            onClick={() => {
-              setConfig({
-                ...config,
-                legend: {
-                  ...config.legend,
-                  enabled: !config.legend.enabled
-                }
-              })
-            }}
-          >
-            {config.legend.enabled ? "隱藏圖例" : "顯示圖例"}
-          </Button>
-          
-          <div className="flex items-center gap-2">
-            <label className="text-xs text-muted-foreground">隱藏低於</label>
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="0.1"
-              value={hideLabelsInput}
-              onChange={(e) => {
-                setHideLabelsInput(e.target.value)
-              }}
-              onBlur={() => {
-                const value = parseFloat(hideLabelsInput) || 0
-                const clampedValue = Math.max(0, Math.min(100, value))
-                setConfig({
-                  ...config,
-                  hideLabelsBelow: clampedValue
-                })
-                setHideLabelsInput(String(clampedValue))
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  const value = parseFloat(hideLabelsInput) || 0
-                  const clampedValue = Math.max(0, Math.min(100, value))
-                  setConfig({
-                    ...config,
-                    hideLabelsBelow: clampedValue
-                  })
-                  setHideLabelsInput(String(clampedValue))
-                  e.currentTarget.blur()
-                }
-              }}
-              className="w-16 px-2 py-1 text-xs border border-border rounded bg-background"
-            />
-            <label className="text-xs text-muted-foreground">% 的標籤</label>
-          </div>
-          
+        <div className="flex items-center gap-2 shrink-0">
           <Button
             variant="outline"
             size="sm"
             onClick={handleImportJSON}
-            className="text-xs bg-transparent"
+            className="text-xs"
+            title="匯入先前匯出的 JSON 設定檔"
           >
-            <Upload className="h-3.5 w-3.5 mr-1.5" />
-            Import
+            <Upload className="h-3.5 w-3.5" />
+            匯入
           </Button>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" className="text-xs">
-                <Download className="h-3.5 w-3.5 mr-1.5" />
-                Export
+                <Download className="h-3.5 w-3.5" />
+                匯出
+                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem onClick={handleExportJSON}>
-                <FileJson className="h-4 w-4 mr-2" />
-                Export JSON
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={handleExportSVG}>
-                <FileCode className="h-4 w-4 mr-2" />
-                Export SVG
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">圖片</DropdownMenuLabel>
               <DropdownMenuItem onClick={() => handleExportPNG(1)}>
                 <ImageIcon className="h-4 w-4 mr-2" />
-                Export PNG (1x)
+                PNG（1x）
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleExportPNG(2)}>
                 <ImageIcon className="h-4 w-4 mr-2" />
-                Export PNG (2x)
+                PNG（2x）
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleExportPNG(3)}>
                 <ImageIcon className="h-4 w-4 mr-2" />
-                Export PNG (3x)
+                PNG（3x）
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleExportSVG}>
+                <FileCode className="h-4 w-4 mr-2" />
+                SVG 向量圖
               </DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">文件</DropdownMenuLabel>
               <DropdownMenuItem onClick={handleExportPPT}>
-                <FileCode className="h-4 w-4 mr-2" />
-                Export PPT
+                <Presentation className="h-4 w-4 mr-2" />
+                PowerPoint 簡報
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleExportJSON}>
+                <FileJson className="h-4 w-4 mr-2" />
+                JSON 設定檔
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -396,112 +428,217 @@ export default function TriangleBuilderPage() {
       {/* Main Content */}
       <div className="flex flex-1 overflow-hidden">
         {/* Control Panel */}
-        <aside 
+        <aside
           ref={sidebarRef}
-          className="border-r border-border bg-card overflow-hidden flex flex-col relative"
+          className="border-r border-border bg-card overflow-hidden flex flex-col relative shrink-0"
           style={{ width: `${sidebarWidth}px` }}
         >
-          <div className="border-b border-border">
-            <div className="flex">
-              <button
-                onClick={() => handleTabChange('precase')}
-                className={`flex-1 px-3 py-2 text-sm font-medium transition-colors ${
-                  activeTab === 'precase'
-                    ? 'bg-background text-foreground border-b-2 border-primary'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                案前釐清模式
-              </button>
-              <button
-                onClick={() => handleTabChange('calculation')}
-                className={`flex-1 px-3 py-2 text-sm font-medium transition-colors ${
-                  activeTab === 'calculation'
-                    ? 'bg-background text-foreground border-b-2 border-primary'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                引入計算檔模式
-              </button>
-              <button
-                onClick={() => handleTabChange('settings')}
-                className={`flex-1 px-3 py-2 text-sm font-medium transition-colors ${
-                  activeTab === 'settings'
-                    ? 'bg-background text-foreground border-b-2 border-primary'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Settings
-              </button>
+          <div className="p-3 border-b border-border shrink-0">
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1" role="tablist">
+              {TABS.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  role="tab"
+                  aria-selected={activeTab === id}
+                  onClick={() => handleTabChange(id)}
+                  className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                    activeTab === id
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
-          {activeTab === 'precase' ? (
+
+          {/* Mode panels stay mounted so switching tabs keeps their state (e.g. an uploaded Excel file) */}
+          <div className={activeTab === 'precase' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
             <DraggableSegmentPanel config={precaseConfig} onChange={setPrecaseConfig} />
-          ) : activeTab === 'calculation' ? (
+          </div>
+          <div className={activeTab === 'calculation' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
             <CalculationFilePanel config={calculationConfig} onChange={setCalculationConfig} />
-          ) : (
-            <ControlPanel config={config} onChange={setConfig} />
+          </div>
+          {activeTab === 'settings' && (
+            <div className="flex-1 min-h-0 flex flex-col">
+              <ControlPanel config={config} onChange={setConfig} />
+            </div>
           )}
-          
+
           {/* Resizer */}
           <div
             onMouseDown={handleMouseDown}
-            className={`absolute top-0 right-0 w-2 h-full cursor-col-resize group ${
+            className={`absolute top-0 right-0 w-1.5 h-full cursor-col-resize group ${
               isResizing ? 'bg-primary/30' : 'hover:bg-primary/20'
-            } transition-all`}
+            } transition-colors`}
             style={{ zIndex: 10 }}
+            title="拖曳調整面板寬度"
           >
-            {/* Visual handle indicator */}
-            <div className={`absolute top-1/2 right-0 -translate-y-1/2 w-1 h-20 bg-primary/40 rounded-l transition-all ${
-              isResizing ? 'opacity-100 scale-110 bg-primary' : 'opacity-0 group-hover:opacity-100 group-hover:scale-110 group-hover:bg-primary/60'
-            }`}>
-              {/* Grip dots */}
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
-                <div className="w-0.5 h-0.5 bg-white/60 rounded-full" />
-                <div className="w-0.5 h-0.5 bg-white/60 rounded-full" />
-                <div className="w-0.5 h-0.5 bg-white/60 rounded-full" />
-              </div>
-            </div>
+            <div className={`absolute top-1/2 right-0 -translate-y-1/2 w-1 h-16 rounded-l transition-all ${
+              isResizing ? 'opacity-100 bg-primary' : 'opacity-0 group-hover:opacity-100 bg-primary/60'
+            }`} />
           </div>
         </aside>
 
         {/* Preview Area */}
-        <main className="flex-1 flex flex-col overflow-hidden bg-muted/30">
+        <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
           {/* Toolbar */}
-          <div className="flex items-center justify-between px-4 py-2 border-b border-border bg-card">
-            <span className="text-xs text-muted-foreground">Preview</span>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">Zoom:</span>
-              <div className="flex items-center gap-1">
-                {[0.6, 0.8, 1.0, 1.25, 1.5].map((z) => (
-                  <Button
-                    key={z}
-                    variant={zoom === z ? "default" : "ghost"}
-                    size="sm"
-                    className="h-6 px-2 text-xs"
-                    onClick={() => setZoom(z)}
-                  >
-                    {Math.round(z * 100)}%
-                  </Button>
-                ))}
+          <div className="flex items-center justify-between gap-3 px-3 h-12 border-b border-border bg-card shrink-0 overflow-x-auto">
+            <div className="flex items-center gap-1 shrink-0">
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-pressed={config.legend.enabled}
+                className={toolbarToggleClass(config.legend.enabled)}
+                title={config.legend.enabled ? '點擊隱藏圖例' : '點擊顯示圖例'}
+                onClick={() => {
+                  setConfig({
+                    ...config,
+                    legend: {
+                      ...config.legend,
+                      enabled: !config.legend.enabled
+                    }
+                  })
+                }}
+              >
+                {config.legend.enabled ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                圖例
+              </Button>
+
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-pressed={showBreakpoints}
+                className={toolbarToggleClass(showBreakpoints)}
+                title={showBreakpoints ? '點擊隱藏 Breakpoint 數值' : '點擊顯示 Breakpoint 數值'}
+                onClick={() => setShowBreakpoints(!showBreakpoints)}
+              >
+                {showBreakpoints ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                Breakpoint
+              </Button>
+
+              <div className="mx-1.5 h-5 w-px bg-border" />
+
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap">
+                <label htmlFor="hide-labels-below">隱藏低於</label>
+                <div className="relative">
+                  <input
+                    id="hide-labels-below"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    value={hideLabelsInput}
+                    onChange={(e) => {
+                      setHideLabelsInput(e.target.value)
+                    }}
+                    onBlur={commitHideLabels}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.currentTarget.blur()
+                      }
+                    }}
+                    className="no-spinner h-8 w-16 rounded-md border border-input bg-background pl-2 pr-5 text-xs text-foreground tabular-nums outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  />
+                  <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px]">%</span>
+                </div>
+                <span>的標籤</span>
               </div>
+
+              <div className="mx-1.5 h-5 w-px bg-border" />
+
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 gap-1.5 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+                title="把拖曳過的標籤全部放回預設位置"
+                onClick={() => {
+                  if (currentMode === 'precase') {
+                    setPrecaseLabelPositions({})
+                  } else {
+                    setCalculationLabelPositions({})
+                  }
+                }}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                標籤歸位
+              </Button>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center rounded-md border border-border bg-background">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-8 p-0 rounded-r-none text-muted-foreground hover:text-foreground"
+                  title="縮小"
+                  onClick={() => stepZoom(-1)}
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </Button>
+                <span className="w-12 text-center text-xs font-medium tabular-nums text-foreground select-none">
+                  {Math.round(effectiveZoom * 100)}%
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-8 w-8 p-0 rounded-l-none text-muted-foreground hover:text-foreground"
+                  title="放大"
+                  onClick={() => stepZoom(1)}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={zoomMode === 'fit'}
+                className={toolbarToggleClass(zoomMode === 'fit')}
+                title="縮放到整張圖都看得見"
+                onClick={() => setZoomMode('fit')}
+              >
+                <Maximize className="h-3.5 w-3.5" />
+                符合視窗
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={zoomMode === 'manual' && zoom === 1}
+                className={toolbarToggleClass(zoomMode === 'manual' && zoom === 1)}
+                title="以原始尺寸顯示（與匯出的 1x 圖片相同）"
+                onClick={() => {
+                  setZoom(1)
+                  setZoomMode('manual')
+                }}
+              >
+                100%
+              </Button>
             </div>
           </div>
 
           {/* Chart Container */}
-          <div className="flex-1 overflow-auto p-6 relative">
-            <div className="flex items-start justify-center min-h-full">
+          <div ref={previewRef} className="preview-canvas flex-1 overflow-auto">
+            <div className="flex min-h-full min-w-full w-max" style={{ padding: PREVIEW_PADDING }}>
               <div
-                className="bg-background rounded-lg shadow-lg border border-border"
+                className="m-auto rounded-lg bg-white shadow-sm ring-1 ring-border overflow-hidden"
                 style={{
-                  transform: `scale(${zoom})`,
-                  transformOrigin: "top center",
+                  width: chartWidth * effectiveZoom,
+                  height: chartHeight * effectiveZoom,
                 }}
               >
-                {(activeTab === 'precase' || activeTab === 'calculation' || activeTab === 'settings') && (
-                  <TriangleChart 
-                    ref={svgRef} 
-                    config={config} 
+                <div
+                  style={{
+                    width: chartWidth,
+                    height: chartHeight,
+                    transform: `scale(${effectiveZoom})`,
+                    transformOrigin: "top left",
+                  }}
+                >
+                  <TriangleChart
+                    ref={svgRef}
+                    config={config}
                     labelPositions={labelPositions}
                     onLabelPositionChange={setLabelPositions}
                     nodeValuePositions={nodeValuePositions}
@@ -509,13 +646,17 @@ export default function TriangleBuilderPage() {
                     onChange={setConfig}
                     showBreakpoints={showBreakpoints}
                   />
-                )}
+                </div>
               </div>
             </div>
           </div>
-          {/* 署名 */}
-          <div className="absolute bottom-4 right-4 text-xs text-muted-foreground/60">
-            Created by Louis Li
+
+          {/* Status bar */}
+          <div className="flex items-center justify-between gap-4 px-4 h-8 border-t border-border bg-card shrink-0 text-[11px] text-muted-foreground">
+            <span className="truncate">
+              拖曳標籤可移動位置　·　點擊斜邊上的節點可輸入 Breakpoint 金額　·　Ctrl + 滾輪縮放
+            </span>
+            <span className="shrink-0 text-muted-foreground/70">Created by Louis Li</span>
           </div>
         </main>
       </div>

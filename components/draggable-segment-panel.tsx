@@ -1,10 +1,9 @@
 "use client"
 
 import { useState } from "react"
-import { GripVertical, Trash2, Plus } from "lucide-react"
+import { GripVertical, Trash2, Plus, AlertTriangle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import type { ChartConfig, Layer, Segment } from "@/lib/chart-types"
 import { generateId } from "@/lib/chart-types"
 
@@ -280,56 +279,79 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
   const totalPercent = config.layers.reduce((sum, layer) => sum + (layer.percent || 0), 0)
   const isOverLimit = totalPercent > 100
 
-  return (
-    <div className="flex-1 overflow-auto p-4 space-y-4">
-      {/* Add Layer Button */}
-      <Button
-        onClick={handleAddLayer}
-        className="w-full"
-        variant="outline"
-      >
-        <Plus className="h-4 w-4 mr-2" />
-        新增層級
-      </Button>
+  const numberInputClass =
+    "no-spinner h-8 w-full rounded-md border border-input bg-background pl-2 pr-6 text-right text-xs tabular-nums text-foreground outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
-      {/* Total Percentage Display */}
-      <div className={`p-3 rounded-lg border ${isOverLimit ? 'bg-destructive/10 border-destructive' : 'bg-muted/50 border-border'}`}>
-        <div className="flex items-center justify-between">
-          <span className="text-sm font-medium">各層總和</span>
-          <span className={`text-lg font-bold ${isOverLimit ? 'text-destructive' : 'text-foreground'}`}>
+  return (
+    <div className="flex-1 overflow-auto p-3 space-y-3">
+      {/* Overview: how the layers add up */}
+      <div
+        className={`rounded-lg border p-3 ${
+          isOverLimit ? 'bg-destructive/5 border-destructive/50' : 'bg-muted/40 border-border'
+        }`}
+      >
+        <div className="flex items-baseline justify-between">
+          <span className="text-xs font-medium text-muted-foreground">
+            各層總和
+            <span className="ml-1.5 font-normal">共 {config.layers.length} 層</span>
+          </span>
+          <span
+            className={`text-lg font-semibold tabular-nums leading-none ${
+              isOverLimit ? 'text-destructive' : 'text-foreground'
+            }`}
+          >
             {totalPercent.toFixed(1)}%
           </span>
         </div>
+        <div className="mt-2.5 flex h-2 w-full gap-px overflow-hidden rounded-full bg-border">
+          {config.layers.map((layer, layerIndex) => (
+            <div
+              key={layer.id}
+              title={`${layer.name}：${(layer.percent || 0).toFixed(1)}%`}
+              className={isOverLimit ? 'bg-destructive' : 'bg-primary'}
+              style={{
+                width: `${((layer.percent || 0) / Math.max(totalPercent, 100)) * 100}%`,
+                opacity: isOverLimit ? 1 : 1 - (layerIndex % 3) * 0.25,
+              }}
+            />
+          ))}
+        </div>
         {isOverLimit && (
-          <p className="text-xs text-destructive mt-1">
-            ⚠️ 警告：總和超過 100%，請調整各層百分比
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-destructive">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            總和超過 100%，請調整各層百分比
           </p>
         )}
       </div>
 
-      {config.layers.map((layer, layerIndex) => (
-        <div
-          key={layer.id}
-          className="border border-border rounded-lg p-3 bg-card"
-          onDragOver={handleDragOver}
-          onDrop={(e) => {
-            e.preventDefault()
-            handleDrop(layer.id)
-          }}
-        >
-          <div className="space-y-2 mb-3">
-            {/* 層級名稱輸入框 - 全寬度 */}
-            <Input
-              value={layer.name}
-              onChange={(e) => handleUpdateLayerName(layer.id, e.target.value)}
-              className="h-8 text-sm font-semibold w-full text-center"
-              placeholder="層級名稱"
-            />
-            
-            {/* 百分比和按鈕控制 */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                <Input
+      {config.layers.map((layer, layerIndex) => {
+        const segmentsTotal = layer.segments.reduce((sum, seg) => sum + seg.percent, 0)
+        const isSegmentsTotalValid = Math.abs(segmentsTotal - 100) < 0.1
+
+        return (
+          <div
+            key={layer.id}
+            className="rounded-lg border border-border bg-card shadow-xs"
+            onDragOver={handleDragOver}
+            onDrop={(e) => {
+              e.preventDefault()
+              handleDrop(layer.id)
+            }}
+          >
+            {/* Layer header */}
+            <div className="flex items-center gap-2 p-2.5 pb-2">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-[11px] font-semibold text-primary tabular-nums">
+                {layerIndex + 1}
+              </span>
+              <input
+                value={layer.name}
+                onChange={(e) => handleUpdateLayerName(layer.id, e.target.value)}
+                className="h-8 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 text-sm font-semibold text-foreground outline-none transition-colors hover:border-input focus-visible:border-ring focus-visible:bg-background focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                placeholder="層級名稱"
+                aria-label="層級名稱"
+              />
+              <div className="relative w-[76px] shrink-0" title="此層佔總 BEV 的比例">
+                <input
                   type="number"
                   value={editingLayerPercent[layer.id] ?? (layer.percent || 0).toFixed(1)}
                   onChange={(e) => {
@@ -352,166 +374,185 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
                       e.currentTarget.blur()
                     }
                   }}
-                  className="h-7 text-xs w-20 text-center"
+                  className={`${numberInputClass} font-semibold`}
                   min="0"
                   max="100"
                   step="0.1"
+                  aria-label="佔總 BEV 的比例"
                 />
-                <span className="text-xs text-muted-foreground whitespace-nowrap">% (佔總BEV的比例)</span>
+                <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">%</span>
               </div>
-              
-              <div className="flex items-center gap-1">
+              {config.layers.length > 1 && (
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => handleAddSegment(layer.id)}
-                  className="h-7 px-2"
+                  onClick={() => handleDeleteLayer(layer.id)}
+                  className="h-8 w-8 shrink-0 p-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  title="刪除此層級"
                 >
-                  <Plus className="h-3.5 w-3.5 mr-1" />
-                  Add
+                  <Trash2 className="h-3.5 w-3.5" />
                 </Button>
-                {config.layers.length > 1 && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => handleDeleteLayer(layer.id)}
-                    className="h-7 w-7 p-0 text-destructive hover:text-destructive"
-                    title="刪除此層級"
+              )}
+            </div>
+
+            {/* Composition bar */}
+            <div className="px-2.5">
+              <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                {layer.segments.map((segment) => (
+                  <div
+                    key={segment.id}
+                    title={`${segment.label}：${segment.percent.toFixed(1)}%`}
+                    style={{
+                      width: `${(segment.percent / Math.max(segmentsTotal, 100)) * 100}%`,
+                      backgroundColor: segment.color,
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>佔總 BEV 的比例 {(layer.percent || 0).toFixed(1)}%</span>
+                {layer.segments.length > 0 && (
+                  <span
+                    className={`flex items-center gap-1 tabular-nums ${
+                      isSegmentsTotalValid ? '' : 'font-medium text-destructive'
+                    }`}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
+                    {!isSegmentsTotalValid && <AlertTriangle className="h-3 w-3" />}
+                    商品合計 {segmentsTotal.toFixed(1)}%
+                    {!isSegmentsTotalValid && '（應為 100%）'}
+                  </span>
                 )}
               </div>
             </div>
-          </div>
 
-          {/* Segments Total Display */}
-          {layer.segments.length > 0 && (() => {
-            const segmentsTotal = layer.segments.reduce((sum, seg) => sum + seg.percent, 0)
-            const isSegmentsTotalValid = Math.abs(segmentsTotal - 100) < 0.1
-            return (
-              <div className={`p-2 rounded border text-xs ${
-                isSegmentsTotalValid 
-                  ? 'bg-muted/30 border-border text-muted-foreground' 
-                  : 'bg-destructive/10 border-destructive text-destructive'
-              }`}>
-                <div className="flex items-center justify-between">
-                  <span>商品總和</span>
-                  <span className="font-semibold">{segmentsTotal.toFixed(1)}%</span>
-                </div>
-                {!isSegmentsTotalValid && (
-                  <div className="mt-0.5">⚠️ 應為 100%</div>
-                )}
-              </div>
-            )
-          })()}
-
-          <div className="space-y-2">
-            {layer.segments.map((segment, segIndex) => {
-              const isBeingDragged = draggedItem?.segmentId === segment.id
-              return (<div
-                key={segment.id}
-                onDragOver={handleDragOver}
-                onDrop={(e) => {
-                  e.stopPropagation()
-                  handleDrop(layer.id, segIndex)
-                }}
-                className={`p-2 bg-muted/50 rounded border border-border transition-all duration-200 ${
-                  isBeingDragged ? 'opacity-50 scale-95 shadow-lg' : 'opacity-100 scale-100'
-                } ${
-                  isDragging && !isBeingDragged ? 'border-dashed border-primary/30' : ''
-                }`}
-              >
-                <div className="flex items-start gap-2">
+            {/* Segments */}
+            <div className="mt-1.5 px-1.5 pb-1.5">
+              {layer.segments.map((segment, segIndex) => {
+                const isBeingDragged = draggedItem?.segmentId === segment.id
+                return (
                   <div
-                    draggable
-                    onDragStart={() => handleDragStart(layer.id, segment.id, segIndex)}
-                    onDragEnd={() => setIsDragging(false)}
-                    className="cursor-move flex-shrink-0 hover:scale-110 transition-transform active:scale-95"
+                    key={segment.id}
+                    onDragOver={handleDragOver}
+                    onDrop={(e) => {
+                      e.stopPropagation()
+                      handleDrop(layer.id, segIndex)
+                    }}
+                    className={`group flex items-center gap-1.5 rounded-md border px-1 py-1 transition-all duration-150 ${
+                      isBeingDragged ? 'opacity-40' : 'opacity-100'
+                    } ${
+                      isDragging && !isBeingDragged
+                        ? 'border-dashed border-primary/40'
+                        : 'border-transparent hover:bg-muted/60'
+                    }`}
                   >
-                    <GripVertical className="h-4 w-4 text-muted-foreground mt-1" />
-                  </div>
-                  
-                  <div className="flex-1 space-y-2 min-w-0">
-                    {/* 金融商品名稱 - 全寬度 */}
-                    <Input
-                      value={segment.label}
-                      onChange={(e) => handleUpdateSegment(layer.id, segIndex, 'label', e.target.value)}
-                      className="h-8 text-xs w-full hover:border-border"
-                      placeholder="輸入金融商品名稱..."
-                    />
-                    
-                    {/* 百分比和顏色控制 */}
-                    <div className="flex items-center gap-2">
-                      <div
-                        className="w-6 h-6 rounded flex-shrink-0 border border-border cursor-pointer"
-                        style={{ backgroundColor: segment.color }}
-                        title="點擊更改顏色"
-                      />
-                      
-                      <div className="flex items-center gap-1 flex-1">
-                        <Input
-                          type="number"
-                          value={editingPercent[`${layer.id}-${segment.id}`] ?? segment.percent.toFixed(1)}
-                          onChange={(e) => {
-                            setEditingPercent({
-                              ...editingPercent,
-                              [`${layer.id}-${segment.id}`]: e.target.value
-                            })
-                          }}
-                          onBlur={(e) => {
-                            const value = parseFloat(e.target.value)
-                            if (!isNaN(value)) {
-                              handleUpdateSegment(layer.id, segIndex, 'percent', value)
-                            }
-                            const newEditingPercent = { ...editingPercent }
-                            delete newEditingPercent[`${layer.id}-${segment.id}`]
-                            setEditingPercent(newEditingPercent)
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.currentTarget.blur()
-                            }
-                          }}
-                          className="h-7 text-xs hover:border-border"
-                          min="0"
-                          max="100"
-                          step="0.1"
-                        />
-                        <span className="text-xs text-muted-foreground whitespace-nowrap">%</span>
-                      </div>
+                    <div
+                      draggable
+                      onDragStart={() => handleDragStart(layer.id, segment.id, segIndex)}
+                      onDragEnd={() => setIsDragging(false)}
+                      className="flex h-8 w-4 shrink-0 cursor-grab items-center justify-center text-muted-foreground/50 transition-colors hover:text-foreground active:cursor-grabbing"
+                      title="拖曳以調整順序或移到其他層級"
+                    >
+                      <GripVertical className="h-4 w-4" />
+                    </div>
 
-                      <Input
+                    {/* Color swatch doubles as the color picker */}
+                    <label
+                      className="relative h-6 w-6 shrink-0 cursor-pointer overflow-hidden rounded-md border border-black/15 transition-shadow focus-within:ring-[3px] focus-within:ring-ring/50 hover:ring-2 hover:ring-ring/30"
+                      style={{ backgroundColor: segment.color }}
+                      title="點擊更改顏色"
+                    >
+                      <input
                         type="color"
                         value={segment.color || '#000000'}
                         onChange={(e) => handleUpdateSegment(layer.id, segIndex, 'color', e.target.value)}
-                        className="w-10 h-7 p-1 cursor-pointer flex-shrink-0 hover:border-border"
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                        aria-label="顏色"
                       />
+                    </label>
 
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleDeleteSegment(layer.id, segIndex)}
-                        className="h-7 w-7 p-0 flex-shrink-0 text-destructive hover:text-destructive"
-                        title="刪除此產品"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                    <input
+                      value={segment.label}
+                      onChange={(e) => handleUpdateSegment(layer.id, segIndex, 'label', e.target.value)}
+                      className="h-8 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground group-hover:border-input focus-visible:border-ring focus-visible:bg-background focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      placeholder="輸入金融商品名稱..."
+                      aria-label="金融商品名稱"
+                    />
+
+                    <div className="relative w-[76px] shrink-0">
+                      <input
+                        type="number"
+                        value={editingPercent[`${layer.id}-${segment.id}`] ?? segment.percent.toFixed(1)}
+                        onChange={(e) => {
+                          setEditingPercent({
+                            ...editingPercent,
+                            [`${layer.id}-${segment.id}`]: e.target.value
+                          })
+                        }}
+                        onBlur={(e) => {
+                          const value = parseFloat(e.target.value)
+                          if (!isNaN(value)) {
+                            handleUpdateSegment(layer.id, segIndex, 'percent', value)
+                          }
+                          const newEditingPercent = { ...editingPercent }
+                          delete newEditingPercent[`${layer.id}-${segment.id}`]
+                          setEditingPercent(newEditingPercent)
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.currentTarget.blur()
+                          }
+                        }}
+                        className={numberInputClass}
+                        min="0"
+                        max="100"
+                        step="0.1"
+                        aria-label="商品佔此層的比例"
+                      />
+                      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">%</span>
                     </div>
-                  </div>
-                </div>
-              </div>
-            )
-            })}
 
-            {layer.segments.length === 0 && (
-              <div className="text-xs text-muted-foreground text-center py-4 border-2 border-dashed border-border rounded">
-                Drag segments here or click Add
-              </div>
-            )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleDeleteSegment(layer.id, segIndex)}
+                      className="h-8 w-8 shrink-0 p-0 text-muted-foreground/60 hover:bg-destructive/10 hover:text-destructive"
+                      title="刪除此商品"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                )
+              })}
+
+              {layer.segments.length === 0 && (
+                <div className="mx-1 rounded-md border border-dashed border-border py-4 text-center text-xs text-muted-foreground">
+                  把商品拖曳到這裡，或點擊下方新增
+                </div>
+              )}
+
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => handleAddSegment(layer.id)}
+                className="mt-0.5 h-8 w-full justify-start gap-1.5 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                新增金融商品
+              </Button>
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
+
+      {/* Add Layer Button */}
+      <Button
+        onClick={handleAddLayer}
+        className="h-10 w-full border-dashed text-xs text-muted-foreground hover:text-foreground"
+        variant="outline"
+      >
+        <Plus className="h-4 w-4" />
+        新增層級
+      </Button>
     </div>
   )
 }

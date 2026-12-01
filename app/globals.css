@@ -123,3 +123,21 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* Number inputs without the browser's up/down arrows */
+.no-spinner {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.no-spinner::-webkit-inner-spin-button,
+.no-spinner::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Dotted backdrop behind the chart preview */
+.preview-canvas {
+  background-color: var(--muted);
+  background-image: radial-gradient(circle, color-mix(in oklch, var(--foreground) 14%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}

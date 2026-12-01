@@ -500,20 +500,49 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
   return (
     <div className="flex flex-col h-full">
       {/* Excel Upload Section */}
-      <div className="flex-1 overflow-y-auto p-4 border-b border-border bg-muted/30">
-        <h3 className="text-sm font-semibold mb-3 text-foreground">引入計算檔</h3>
-        
+      <div className="flex-1 overflow-y-auto p-3">
         <div className="space-y-3">
-          {/* Upload Button */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleUploadClick}
-            className="w-full justify-start text-xs"
-          >
-            <Upload className="h-3.5 w-3.5 mr-2" />
-            {uploadedFile ? uploadedFile.name : '上傳 Excel 檔案'}
-          </Button>
+          {/* Upload area */}
+          {uploadedFile ? (
+            <div className="flex items-center gap-3 rounded-lg border border-border bg-card p-3 shadow-xs">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-emerald-600/10 text-emerald-700">
+                <FileSpreadsheet className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-medium text-foreground" title={uploadedFile.name}>
+                  {uploadedFile.name}
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  {sheetNames.length > 0 ? `共 ${sheetNames.length} 個工作表` : '讀取中…'}
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleUploadClick}
+                className="h-8 shrink-0 text-xs"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                更換
+              </Button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleUploadClick}
+              className="flex w-full flex-col items-center gap-2 rounded-lg border border-dashed border-border bg-muted/40 px-4 py-8 text-center transition-colors hover:border-primary/50 hover:bg-primary/5 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <Upload className="h-4 w-4" />
+              </span>
+              <span className="text-sm font-medium text-foreground">上傳 Excel 計算檔</span>
+              <span className="text-xs leading-relaxed text-muted-foreground">
+                支援 .xlsx / .xls，上傳後會自動尋找「Incremental」儲存格，
+                <br />
+                計算各層級與 Breakpoint 點
+              </span>
+            </button>
+          )}
 
           <input
             ref={fileInputRef}
@@ -558,13 +587,13 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
                             selectedSheet === sheet 
                               ? 'bg-muted text-foreground font-medium' 
                               : containsCall
-                              ? 'bg-blue-50 dark:bg-blue-950/30 text-foreground'
+                              ? 'bg-primary/5 text-foreground'
                               : 'text-muted-foreground'
                           }`}
                         >
                           {sheet}
                           {containsCall && (
-                            <span className="ml-2 text-[10px] text-blue-600 dark:text-blue-400">
+                            <span className="ml-2 text-[10px] text-muted-foreground">
                               (可能相關)
                             </span>
                           )}
@@ -580,71 +609,62 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
           {/* File Info */}
           {uploadedFile && (
             <div className="text-xs text-muted-foreground space-y-2">
-              <div className="flex items-center gap-2">
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                <span>已上傳: {uploadedFile.name}</span>
-              </div>
-              {sheetNames.length > 0 && (
-                <div>
-                  共 {sheetNames.length} 個工作表
-                </div>
-              )}
               {foundCellAddress && (
                 <div className="space-y-2">
-                  <div className="p-2 bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800 rounded-md">
-                    <div className="flex items-center gap-2 text-green-700 dark:text-green-400">
-                      <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <div className="p-3 bg-card border border-border rounded-lg shadow-xs">
+                    <div className="flex items-center gap-2 text-foreground">
+                      <svg className="h-3.5 w-3.5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
                       <span className="font-medium">找到儲存格</span>
                     </div>
-                    <div className="mt-1 text-green-600 dark:text-green-300 font-mono">
+                    <div className="mt-1 text-muted-foreground font-mono tabular-nums">
                       座標: {foundCellAddress}
                     </div>
                   </div>
 
                   {foundAmounts.length > 0 && (
-                    <div className="p-2 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-md">
-                      <div className="text-blue-700 dark:text-blue-400 font-medium mb-2">
+                    <div className="p-3 bg-card border border-border rounded-lg shadow-xs">
+                      <div className="text-foreground font-medium mb-2">
                         探索到的金額 ({foundAmounts.length} 個)
                       </div>
                       <div className="space-y-1 text-xs">
                         {foundAmounts.map((amount, index) => (
-                          <div key={index} className="flex justify-between items-center text-blue-600 dark:text-blue-300">
+                          <div key={index} className="flex justify-between items-center text-muted-foreground">
                             <span>第 {index + 1} 個:</span>
-                            <span className="font-mono">{amount.toLocaleString()}</span>
+                            <span className="font-mono tabular-nums">{amount.toLocaleString()}</span>
                           </div>
                         ))}
-                        <div className="pt-2 mt-2 border-t border-blue-200 dark:border-blue-700 flex justify-between items-center font-semibold text-blue-700 dark:text-blue-300">
+                        <div className="pt-2 mt-2 border-t border-border flex justify-between items-center font-semibold text-foreground">
                           <span>總和:</span>
-                          <span className="font-mono">{totalAmount.toLocaleString()}</span>
+                          <span className="font-mono tabular-nums">{totalAmount.toLocaleString()}</span>
                         </div>
                       </div>
                     </div>
                   )}
 
                   {calculatedPercentages.length > 0 && (
-                    <div className="p-2 bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 rounded-md">
-                      <div className="text-purple-700 dark:text-purple-400 font-medium mb-2">
+                    <div className="p-3 bg-card border border-border rounded-lg shadow-xs">
+                      <div className="text-foreground font-medium mb-2">
                         累加比率 (Breakpoint 點)
                       </div>
                       <div className="space-y-1 text-xs">
                         {calculatedPercentages.slice(0, -1).map((percentage, index) => {
                           const cumAmount = foundAmounts.slice(0, index + 1).reduce((sum, a) => sum + a, 0)
                           return (
-                            <div key={index} className="flex justify-between items-center text-purple-600 dark:text-purple-300">
+                            <div key={index} className="flex justify-between items-center text-muted-foreground">
                               <span>Breakpoint {index + 1} (從底層往上):</span>
-                              <span className="font-mono">
+                              <span className="font-mono tabular-nums">
                                 {cumAmount.toLocaleString()} / {totalAmount.toLocaleString()} = {percentage.toFixed(1)}%
                               </span>
                             </div>
                           )
                         })}
-                        <div className="pt-2 mt-2 border-t border-purple-200 dark:border-purple-700 space-y-1">
-                          <div className="text-purple-700 dark:text-purple-300 font-medium">
+                        <div className="pt-2 mt-2 border-t border-border space-y-1">
+                          <div className="text-foreground font-medium">
                             共 {foundAmounts.length - 1} 個 Breakpoint 點
                           </div>
-                          <div className="text-purple-700 dark:text-purple-300 font-medium">
+                          <div className="text-foreground font-medium">
                             自動生成 {foundAmounts.length} 層
                           </div>
                         </div>
@@ -654,25 +674,25 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
 
                   {/* Product Information */}
                   {productCellAddress && (
-                    <div className="p-2 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-md">
-                      <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 mb-2">
-                        <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <div className="p-3 bg-card border border-border rounded-lg shadow-xs">
+                      <div className="flex items-center gap-2 text-foreground mb-2">
+                        <svg className="h-3.5 w-3.5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
                         <span className="font-medium">找到金融商品儲存格</span>
                       </div>
-                      <div className="text-emerald-600 dark:text-emerald-300 font-mono text-xs mb-2">
+                      <div className="text-muted-foreground font-mono tabular-nums text-xs mb-2">
                         座標: {productCellAddress}
                       </div>
                       {productNames.length > 0 && (
                         <div className="space-y-1">
-                          <div className="text-emerald-700 dark:text-emerald-300 font-medium text-xs">
+                          <div className="text-foreground font-medium text-xs">
                             偵測到 {productNames.length} 個金融商品:
                           </div>
                           <div className="space-y-0.5 text-xs">
                             {productNames.map((product, index) => (
-                              <div key={index} className="flex items-start gap-2 text-emerald-600 dark:text-emerald-400">
-                                <span className="font-mono">{index + 1}.</span>
+                              <div key={index} className="flex items-start gap-2 text-muted-foreground">
+                                <span className="font-mono tabular-nums">{index + 1}.</span>
                                 <span>{product}</span>
                               </div>
                             ))}
@@ -684,17 +704,17 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
 
                   {/* Product Data Table */}
                   {productData.length > 0 && layerTotals.length > 0 && (
-                    <div className="p-2 bg-slate-50 dark:bg-slate-950/30 border border-slate-200 dark:border-slate-800 rounded-md">
-                      <div className="text-slate-700 dark:text-slate-300 font-medium mb-2 text-xs">
+                    <div className="p-3 bg-card border border-border rounded-lg shadow-xs">
+                      <div className="text-foreground font-medium mb-2 text-xs">
                         產品數據與百分比 ({layerTotals.length} 個層級)
                       </div>
                       <div className="overflow-x-auto">
                         <table className="w-full text-[10px] border-collapse">
                           <thead>
-                            <tr className="border-b border-slate-300 dark:border-slate-700">
-                              <th className="text-left p-1 text-slate-600 dark:text-slate-400">產品</th>
+                            <tr className="border-b border-border">
+                              <th className="text-left p-1 text-muted-foreground">產品</th>
                               {layerTotals.map((_, colIndex) => (
-                                <th key={colIndex} className="text-right p-1 text-slate-600 dark:text-slate-400">
+                                <th key={colIndex} className="text-right p-1 text-muted-foreground">
                                   層級 {colIndex + 1}
                                 </th>
                               ))}
@@ -702,22 +722,22 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
                           </thead>
                           <tbody>
                             {productNames.map((product, rowIndex) => (
-                              <tr key={rowIndex} className="border-b border-slate-200 dark:border-slate-800">
-                                <td className="p-1 text-slate-700 dark:text-slate-300 font-medium">{product}</td>
+                              <tr key={rowIndex} className="border-b border-border">
+                                <td className="p-1 text-foreground font-medium">{product}</td>
                                 {productData[rowIndex]?.map((value, colIndex) => (
-                                  <td key={colIndex} className="text-right p-1 text-slate-600 dark:text-slate-400">
+                                  <td key={colIndex} className="text-right p-1 text-muted-foreground">
                                     <div>{value.toLocaleString()}</div>
-                                    <div className="text-[9px] text-slate-500 dark:text-slate-500">
+                                    <div className="text-[9px] text-muted-foreground">
                                       ({productPercentages[rowIndex]?.[colIndex]?.toFixed(2) || '0.00'}%)
                                     </div>
                                   </td>
                                 ))}
                               </tr>
                             ))}
-                            <tr className="border-t-2 border-slate-400 dark:border-slate-600 font-semibold">
-                              <td className="p-1 text-slate-800 dark:text-slate-200">Total</td>
+                            <tr className="border-t-2 border-border font-semibold">
+                              <td className="p-1 text-foreground">Total</td>
                               {layerTotals.map((total, colIndex) => (
-                                <td key={colIndex} className="text-right p-1 text-slate-800 dark:text-slate-200">
+                                <td key={colIndex} className="text-right p-1 text-foreground">
                                   {total.toLocaleString()}
                                 </td>
                               ))}

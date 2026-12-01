@@ -46,7 +46,6 @@ export interface ChartConfig {
     enabled: boolean
     position: "right" | "bottom"
   }
-  showNotToScale: boolean
   displayMode?: "normal" | "tall" // Display mode: normal or tall (elongated)
   hideLabelsBelow?: number // Hide labels for segments below this percentage (0 = show all)
   typography: {
@@ -56,13 +55,13 @@ export interface ChartConfig {
 }
 
 export const defaultChartConfig: ChartConfig = {
-  canvas: { width: 2000, height: 1700 },
+  canvas: { width: 1200, height: 1000 },
   axes: { showX: true, showY: true },
   fan: {
     enabled: true,
     start: { mode: "auto", x: 180, y: 520 },
     end: { x: 1450, y: 80 },
-    outerStrokeWidth: 4,
+    outerStrokeWidth: 3,
     innerStrokeWidth: 1,
     showDottedSeparators: true,
   },
@@ -101,7 +100,6 @@ export const defaultChartConfig: ChartConfig = {
     },
   ],
   legend: { enabled: true, position: "right" },
-  showNotToScale: true,
   displayMode: "normal",
   hideLabelsBelow: 0,
   typography: {

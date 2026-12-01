@@ -28,7 +28,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
     const [isPanning, setIsPanning] = useState(false)
     const [panOffset, setPanOffset] = useState({ x: 0, y: 0 })
     const [panStart, setPanStart] = useState({ x: 0, y: 0 })
-    const { canvas, axes, fan, layers, legend, showNotToScale, typography } = config
+    const { canvas, axes, fan, layers, legend, typography } = config
     const fontSize = typography?.fontSize ?? 14
     const fontFamily = typography?.fontFamily ?? "Arial, sans-serif"
 
@@ -398,6 +398,81 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
           // Triangle on right edge: average of three points
           centerX = (layerOriginX + startPoint.x + endPoint.x) / 3
           centerY = (layerOriginY + startPoint.y + endPoint.y) / 3
+        }
+
+        // The centroid of a narrow segment often sits where the segment is thinner than
+        // its label, so the text spills over the borders. If the label does not fit at
+        // the centroid, move it to the closest spot inside the segment where it does.
+        {
+          const vertices = points.split(" ").map((p) => {
+            const [x, y] = p.split(",").map(Number)
+            return { x, y }
+          })
+          const labelFontSize = fontSize * 0.85
+          const labelText = segment.label || ""
+          const percentText = `${segment.percent.toFixed(2)}%`
+          // Rough text width: CJK glyphs are about 1em wide, Latin glyphs about 0.55em
+          const estimateWidth = (text: string, size: number) =>
+            Array.from(text).reduce((sum, ch) => sum + ((ch.codePointAt(0) ?? 0) > 0x2e7f ? 1 : 0.55) * size, 0)
+          const halfWidth = Math.max(estimateWidth(labelText, labelFontSize), estimateWidth(percentText, fontSize * 0.7)) / 2 + 4
+          // The label is two lines: the name is centred on labelY, the percentage sits below it
+          const above = labelFontSize * 0.5
+          const below = labelFontSize * 1.2 + fontSize * 0.3
+
+          // Horizontal extent of the (convex) segment polygon at a given y
+          const spanAt = (y: number): [number, number] | null => {
+            let min = Infinity
+            let max = -Infinity
+            for (let i = 0; i < vertices.length; i++) {
+              const a = vertices[i]
+              const b = vertices[(i + 1) % vertices.length]
+              if ((a.y - y) * (b.y - y) > 0) continue
+              if (a.y === b.y) {
+                min = Math.min(min, a.x, b.x)
+                max = Math.max(max, a.x, b.x)
+              } else {
+                const x = a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x)
+                min = Math.min(min, x)
+                max = Math.max(max, x)
+              }
+            }
+            return min <= max ? [min, max] : null
+          }
+          // Horizontal extent that is inside the segment for the label's whole height
+          const bandAt = (y: number): [number, number] | null => {
+            const top = spanAt(y - above)
+            const bottom = spanAt(y + below)
+            if (!top || !bottom) return null
+            return [Math.max(top[0], bottom[0]), Math.min(top[1], bottom[1])]
+          }
+
+          const centroidBand = bandAt(centerY)
+          const fitsAtCentroid =
+            centroidBand && centerX - halfWidth >= centroidBand[0] && centerX + halfWidth <= centroidBand[1]
+          if (!fitsAtCentroid) {
+            const minY = Math.min(...vertices.map((v) => v.y))
+            const maxY = Math.max(...vertices.map((v) => v.y))
+            let bestFit: { x: number; y: number; distance: number } | null = null
+            let widest: { x: number; y: number; width: number } | null = null
+            const steps = 60
+            for (let i = 0; i <= steps; i++) {
+              const y = minY + above + ((maxY - below - (minY + above)) * i) / steps
+              const band = bandAt(y)
+              if (!band) continue
+              const width = band[1] - band[0]
+              if (!widest || width > widest.width) widest = { x: (band[0] + band[1]) / 2, y, width }
+              if (width < halfWidth * 2) continue
+              const x = Math.max(band[0] + halfWidth, Math.min(band[1] - halfWidth, centerX))
+              const distance = Math.hypot(x - centerX, y - centerY)
+              if (!bestFit || distance < bestFit.distance) bestFit = { x, y, distance }
+            }
+            // Prefer the nearest spot where the label fits; otherwise use the roomiest spot
+            const target = bestFit ?? (widest && widest.width > 0 ? widest : null)
+            if (target) {
+              centerX = target.x
+              centerY = target.y
+            }
+          }
         }
 
         // Get custom label position if exists
