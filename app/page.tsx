@@ -178,6 +178,32 @@ export default function TriangleBuilderPage() {
     return () => el.removeEventListener('wheel', onWheel)
   }, [applyZoom])
 
+  // Drag an empty area of the preview to scroll it (labels and breakpoint boxes keep their own drag)
+  const [isDraggingPreview, setIsDraggingPreview] = useState(false)
+  const handlePreviewMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = previewRef.current
+    if (!el || e.button !== 0) return
+    const target = e.target as Element
+    const onChartContent = target.closest('svg') && !target.closest('[data-chart-background]')
+    if (onChartContent) return
+    if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return
+
+    e.preventDefault()
+    const start = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop }
+    setIsDraggingPreview(true)
+    const onMove = (event: MouseEvent) => {
+      el.scrollLeft = start.left - (event.clientX - start.x)
+      el.scrollTop = start.top - (event.clientY - start.y)
+    }
+    const onUp = () => {
+      setIsDraggingPreview(false)
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+  }
+
   const commitHideLabels = () => {
     const value = parseFloat(hideLabelsInput) || 0
     const clampedValue = Math.max(0, Math.min(100, value))
@@ -189,11 +215,22 @@ export default function TriangleBuilderPage() {
   }
 
   // Clear label positions when layers change to prevent misalignment
+  // (an import restores the positions saved in the file, so it skips this once)
+  const skipLabelResetRef = useRef({ precase: false, calculation: false })
+
   useEffect(() => {
+    if (skipLabelResetRef.current.precase) {
+      skipLabelResetRef.current.precase = false
+      return
+    }
     setPrecaseLabelPositions({})
   }, [precaseConfig.layers.length])
 
   useEffect(() => {
+    if (skipLabelResetRef.current.calculation) {
+      skipLabelResetRef.current.calculation = false
+      return
+    }
     setCalculationLabelPositions({})
   }, [calculationConfig.layers.length])
 
@@ -219,7 +256,11 @@ export default function TriangleBuilderPage() {
 
   const handleExportJSON = () => {
     confirmExportIfNeeded(() => {
-      downloadJSON(config, "allocation-chart-config.json")
+      // Save the hand-placed label / breakpoint positions together with the chart
+      downloadJSON(
+        { ...config, layout: { labelPositions, nodeValuePositions } },
+        "allocation-chart-config.json"
+      )
     })
   }
 
@@ -239,6 +280,10 @@ export default function TriangleBuilderPage() {
         downloadPNG(blob, `allocation-chart-${scale}x.png`)
       } catch (error) {
         console.error("Failed to export PNG:", error)
+        toast.error("匯出 PNG 失敗", {
+          description: "請稍後再試",
+          duration: 3000,
+        })
       }
     })
   }
@@ -304,11 +349,17 @@ export default function TriangleBuilderPage() {
       const content = event.target?.result as string
       const importedConfig = importFromJSON(content)
       if (importedConfig) {
-        setConfig(importedConfig)
-        // Clear label positions when importing new config
-        setLabelPositions({})
+        const { layout, ...chartConfig } = importedConfig
+        // The layer-count effect would wipe the restored positions, so skip it once
+        if (chartConfig.layers.length !== config.layers.length) {
+          skipLabelResetRef.current[currentMode] = true
+        }
+        setConfig(chartConfig)
+        // Restore saved label / breakpoint positions (older files have none)
+        setLabelPositions(layout?.labelPositions ?? {})
+        setNodeValuePositions(layout?.nodeValuePositions ?? {})
 
-        const layerCount = importedConfig.layers.length
+        const layerCount = chartConfig.layers.length
 
         toast.success("複雜股權結構成功匯入", {
           description: `層級數：${layerCount}`,
@@ -553,13 +604,10 @@ export default function TriangleBuilderPage() {
                 size="sm"
                 variant="ghost"
                 className="h-8 gap-1.5 px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-                title="把拖曳過的標籤全部放回預設位置"
+                title="把拖曳過的標籤與 Breakpoint 數值全部放回預設位置"
                 onClick={() => {
-                  if (currentMode === 'precase') {
-                    setPrecaseLabelPositions({})
-                  } else {
-                    setCalculationLabelPositions({})
-                  }
+                  setLabelPositions({})
+                  setNodeValuePositions({})
                 }}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -619,7 +667,11 @@ export default function TriangleBuilderPage() {
           </div>
 
           {/* Chart Container */}
-          <div ref={previewRef} className="preview-canvas flex-1 overflow-auto">
+          <div
+            ref={previewRef}
+            onMouseDown={handlePreviewMouseDown}
+            className={`preview-canvas flex-1 overflow-auto ${isDraggingPreview ? 'cursor-grabbing select-none' : ''}`}
+          >
             <div className="flex min-h-full min-w-full w-max" style={{ padding: PREVIEW_PADDING }}>
               <div
                 className="m-auto rounded-lg bg-white shadow-sm ring-1 ring-border overflow-hidden"
@@ -654,7 +706,7 @@ export default function TriangleBuilderPage() {
           {/* Status bar */}
           <div className="flex items-center justify-between gap-4 px-4 h-8 border-t border-border bg-card shrink-0 text-[11px] text-muted-foreground">
             <span className="truncate">
-              拖曳標籤可移動位置　·　點擊斜邊上的節點可輸入 Breakpoint 金額　·　Ctrl + 滾輪縮放
+              拖曳標籤可移動位置　·　點擊斜邊上的節點可輸入 Breakpoint 金額　·　Ctrl + 滾輪縮放，放大後拖曳空白處可平移
             </span>
             <span className="shrink-0 text-muted-foreground/70">Created by Louis Li</span>
           </div>

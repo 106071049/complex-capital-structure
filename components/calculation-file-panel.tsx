@@ -36,7 +36,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
       'application/vnd.ms-excel',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     ]
-    
+
     if (!validTypes.includes(file.type) && !file.name.match(/\.(xlsx|xls)$/)) {
       alert('請上傳有效的 Excel 檔案 (.xlsx 或 .xls)')
       return
@@ -51,7 +51,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
       const data = await file.arrayBuffer()
       const workbook = XLSX.read(data, { type: 'array' })
       const sheets = workbook.SheetNames
-      
+
       setWorkbookData(workbook)
       setSheetNames(sheets)
       if (sheets.length > 0) {
@@ -69,7 +69,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
     try {
       const XLSX = await import('xlsx')
       const worksheet = workbook.Sheets[sheetName]
-      
+
       if (!worksheet) {
         setFoundCellAddress('')
         setFoundAmounts([])
@@ -80,7 +80,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
 
       // Get the range of the worksheet
       const range = XLSX.utils.decode_range(worksheet['!ref'] || 'A1')
-      
+
       let foundAddress = ''
       let foundExactMatch = false
       let foundRow = -1
@@ -91,10 +91,10 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
         for (let col = range.s.c; col <= range.e.c; col++) {
           const cellAddress = XLSX.utils.encode_cell({ r: row, c: col })
           const cell = worksheet[cellAddress]
-          
+
           if (cell && cell.v) {
             const cellValue = String(cell.v).toLowerCase()
-            
+
             // First priority: exact match for "Incremental call option value"
             if (cellValue.includes('incremental call option value')) {
               foundAddress = cellAddress
@@ -103,7 +103,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
               foundExactMatch = true
               break
             }
-            
+
             // Second priority: contains "Incremental"
             if (!foundExactMatch && cellValue.includes('incremental')) {
               foundAddress = cellAddress
@@ -131,7 +131,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
         while (currentCol <= range.e.c) {
           const cellAddress = XLSX.utils.encode_cell({ r: foundRow, c: currentCol })
           const cell = worksheet[cellAddress]
-          
+
           // Check if cell is empty or doesn't exist
           if (!cell || cell.v === undefined || cell.v === null || cell.v === '') {
             break
@@ -139,7 +139,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
 
           // Try to parse as number
           const value = typeof cell.v === 'number' ? cell.v : parseFloat(String(cell.v).replace(/,/g, ''))
-          
+
           if (!isNaN(value)) {
             amounts.push(value)
           } else {
@@ -159,13 +159,13 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
           // Calculate cumulative percentages
           const percentages: number[] = []
           let cumulative = 0
-          
+
           for (let i = 0; i < amounts.length; i++) {
             cumulative += amounts[i]
             const percentage = (cumulative / total) * 100
             percentages.push(percentage)
           }
-          
+
           setCalculatedPercentages(percentages)
 
           // Store for later use with product data
@@ -192,10 +192,10 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
         for (let col = range.s.c; col <= range.e.c; col++) {
           const cellAddress = XLSX.utils.encode_cell({ r: row, c: col })
           const cell = worksheet[cellAddress]
-          
+
           if (cell && cell.v) {
             const cellValue = String(cell.v).toLowerCase()
-            
+
             // First priority: exact match for "$ / No. of FD CSEs at Breakpoint"
             if (cellValue.includes('$ / no. of fd cses at breakpoint')) {
               productAddress = cellAddress
@@ -203,7 +203,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
               productCol = col
               break
             }
-            
+
             // Second priority: contains "$ / no" and "fd"
             if (cellValue.includes('$ / no') && cellValue.includes('fd')) {
               productAddress = cellAddress
@@ -220,13 +220,14 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
       // If found, search for product names below
       if (productAddress && productRow >= 0 && productCol >= 0) {
         const products: string[] = []
+        const productRows: number[] = [] // sheet row of each product
         let currentRow = productRow + 1 // Start from the next row
 
         // Search down until we find "total" or empty cell
         while (currentRow <= range.e.r) {
           const cellAddress = XLSX.utils.encode_cell({ r: currentRow, c: productCol })
           const cell = worksheet[cellAddress]
-          
+
           // Check if cell is empty or doesn't exist
           if (!cell || cell.v === undefined || cell.v === null || cell.v === '') {
             currentRow++
@@ -234,7 +235,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
           }
 
           const cellValue = String(cell.v).trim()
-          
+
           // Stop if we encounter "total"
           if (cellValue.toLowerCase() === 'total') {
             break
@@ -243,6 +244,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
           // Add non-empty product name
           if (cellValue) {
             products.push(cellValue)
+            productRows.push(currentRow)
           }
 
           currentRow++
@@ -253,11 +255,10 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
         // Now read data for each product to the right
         if (products.length > 0) {
           const allProductData: number[][] = []
-          const productStartRow = productRow + 1
 
           // For each product, read values to the right
           for (let i = 0; i < products.length; i++) {
-            const productRowIndex = productStartRow + i
+            const productRowIndex = productRows[i]
             const rowData: number[] = []
             let currentCol = productCol + 1 // Start from the next column
 
@@ -265,14 +266,14 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
             while (currentCol <= range.e.c) {
               const cellAddress = XLSX.utils.encode_cell({ r: productRowIndex, c: currentCol })
               const cell = worksheet[cellAddress]
-              
+
               // Parse value
               let value = 0
               if (cell && cell.v !== undefined && cell.v !== null && cell.v !== '') {
                 value = typeof cell.v === 'number' ? cell.v : parseFloat(String(cell.v).replace(/,/g, ''))
                 if (isNaN(value)) value = 0
               }
-              
+
               rowData.push(value)
               currentCol++
             }
@@ -303,7 +304,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
 
           // Trim to only include columns up to the last non-zero column
           const trimmedData = normalizedData.map(row => row.slice(0, lastNonZeroCol + 1))
-          
+
           setProductData(trimmedData)
 
           // Calculate layer totals (sum each column)
@@ -359,8 +360,8 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
   }
 
   const generateLayers = (
-    amounts: number[], 
-    total: number, 
+    amounts: number[],
+    total: number,
     percentages: number[],
     products: string[],
     prodData: number[][],
@@ -370,7 +371,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
     // All n amounts will have breakpoint data (cumulative from bottom)
     const numLayers = amounts.length + 1
     const newLayers = []
-    
+
     // Define colors for different products
     const productColors = [
       '#86efac', // green
@@ -394,15 +395,15 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
         layerPercentages.push(percentages[i] - percentages[i - 1])
       }
     }
-    
+
     // Add remaining percentage for top layer (100% - last cumulative percentage)
     const topLayerPercent = 100 - percentages[percentages.length - 1]
-    
+
     // Top layer (Layer 1) - remaining percentage to 100%
     // No cumulative data for top layer (it's 100%)
     newLayers.push({
       id: `L1`,
-      name: `Layer 1`,
+      name: `Top`,
       height: 100,
       percent: topLayerPercent,
       value: total - amounts.reduce((sum, a) => sum + a, 0),
@@ -422,14 +423,14 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
       const layerIndex = amounts.length - i + 1 // Layer 2, 3, 4...
       const percentage = layerPercentages[i]
       const value = amounts[i]
-      
+
       // Assign cumulative data, shifted up by one layer
       // Layer n (layerIndex = amounts.length) should get percentages[0] (first breakpoint)
       // Layer n-1 (layerIndex = amounts.length - 1) should get percentages[1] (second breakpoint)
       // Layer n+1 (layerIndex = amounts.length + 1, bottom) has no cumulative data
       const cumulativeIndex = amounts.length - layerIndex
       const hasCumulativeData = cumulativeIndex >= 0 && cumulativeIndex < percentages.length
-      
+
       // Create segments based on product data
       // Product data columns: column 0 = 層級1 (bottom layer), column 1 = 層級2, etc.
       // layerIndex: Layer 2 = second from top, Layer 3 = third from top, ..., Layer n+1 = bottom
@@ -443,7 +444,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
       // Formula: columnIndex = amounts.length - layerIndex + 1
       const columnIndex = amounts.length - layerIndex + 1
       const segments = []
-      
+
       if (products.length > 0 && prodPercentages.length > 0 && columnIndex >= 0 && columnIndex < prodPercentages[0]?.length) {
         // Add segments for products with percentage > 0
         for (let p = 0; p < products.length; p++) {
@@ -458,26 +459,26 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
           }
         }
       }
-      
+
       // If no segments were created (no product data), use default segment
       if (segments.length === 0) {
         segments.push({
           id: `s1`,
-          label: `Segment ${layerIndex}`,
+          label: `Segment ${columnIndex + 1}`,
           percent: 100,
           color: '#e5e7eb'
         })
       }
-      
+
       const layer: any = {
         id: `L${layerIndex}`,
-        name: `Layer ${layerIndex}`,
+        name: `Layer ${columnIndex + 1}`,
         height: 100,
         percent: percentage,
         value: value,
         segments: segments
       }
-      
+
       if (hasCumulativeData) {
         layer.cumulativePercent = percentages[cumulativeIndex]
         layer.cumulativeAmount = amounts.slice(0, cumulativeIndex + 1).reduce((sum, a) => sum + a, 0)
@@ -492,6 +493,30 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
       layers: newLayers
     })
   }
+
+  // Instruments currently on the chart, with their colour
+  const instruments: { label: string; color: string }[] = []
+  config.layers.forEach((layer) => {
+    layer.segments.forEach((segment) => {
+      if (segment.label && !instruments.some((item) => item.label === segment.label)) {
+        instruments.push({ label: segment.label, color: segment.color })
+      }
+    })
+  })
+
+  const handleInstrumentColorChange = (label: string, color: string) => {
+    onChange({
+      ...config,
+      layers: config.layers.map((layer) => ({
+        ...layer,
+        segments: layer.segments.map((segment) => (segment.label === label ? { ...segment, color } : segment)),
+      })),
+    })
+  }
+
+  // The amounts row and the product table should describe the same number of layers
+  const columnMismatch =
+    foundAmounts.length > 0 && layerTotals.length > 0 && foundAmounts.length !== layerTotals.length
 
   const handleUploadClick = () => {
     fileInputRef.current?.click()
@@ -584,8 +609,8 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
                             }
                           }}
                           className={`w-full px-3 py-2 text-xs text-left hover:bg-muted/50 transition-colors ${
-                            selectedSheet === sheet 
-                              ? 'bg-muted text-foreground font-medium' 
+                            selectedSheet === sheet
+                              ? 'bg-muted text-foreground font-medium'
                               : containsCall
                               ? 'bg-primary/5 text-foreground'
                               : 'text-muted-foreground'
@@ -702,6 +727,43 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
                     </div>
                   )}
 
+                  {columnMismatch && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800">
+                      <div className="font-medium">金額欄數與商品資料欄數不一致</div>
+                      <div className="mt-1 leading-relaxed">
+                        「Incremental」列找到 {foundAmounts.length} 個金額，商品表格有 {layerTotals.length} 欄。
+                        對不上的層級會以灰色的預設色塊顯示，請確認計算檔的欄位範圍。
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Instrument colours */}
+                  {productNames.length > 0 && instruments.length > 0 && (
+                    <div className="p-3 bg-card border border-border rounded-lg shadow-xs">
+                      <div className="text-foreground font-medium mb-2 text-xs">金融商品顏色</div>
+                      <div className="space-y-1">
+                        {instruments.map((item) => (
+                          <label key={item.label} className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 hover:bg-muted/60">
+                            <span
+                              className="relative h-5 w-5 shrink-0 overflow-hidden rounded border border-black/15"
+                              style={{ backgroundColor: item.color }}
+                            >
+                              <input
+                                type="color"
+                                value={item.color}
+                                onChange={(e) => handleInstrumentColorChange(item.label, e.target.value)}
+                                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                                aria-label={`${item.label} 的顏色`}
+                              />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-xs text-foreground">{item.label}</span>
+                            <span className="text-[11px] text-muted-foreground">點擊更改</span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Product Data Table */}
                   {productData.length > 0 && layerTotals.length > 0 && (
                     <div className="p-3 bg-card border border-border rounded-lg shadow-xs">
@@ -752,7 +814,7 @@ export function CalculationFilePanel({ config, onChange }: CalculationFilePanelP
               {selectedSheet && !foundCellAddress && uploadedFile && (
                 <div className="p-2 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-md">
                   <div className="text-amber-700 dark:text-amber-400">
-                    未找到包含 "Incremental" 的儲存格
+                    此工作表未找到包含 "Incremental" 的儲存格，圖表維持先前的內容
                   </div>
                 </div>
               )}

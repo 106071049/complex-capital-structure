@@ -5,6 +5,8 @@ export interface Segment {
   color: string
 }
 
+// Layers are stored from the top of the triangle down, but numbered from the bottom up:
+// the last layer in the array is "Layer 1".
 export interface Layer {
   id: string
   name: string
@@ -52,6 +54,11 @@ export interface ChartConfig {
     fontSize: number
     fontFamily: string
   }
+  // Hand-placed positions, only present in exported JSON files
+  layout?: {
+    labelPositions?: Record<string, { x: number; y: number }>
+    nodeValuePositions?: Record<string, { x: number; y: number }>
+  }
 }
 
 export const defaultChartConfig: ChartConfig = {
@@ -68,7 +75,7 @@ export const defaultChartConfig: ChartConfig = {
   layers: [
     {
       id: "L1",
-      name: "Layer 1",
+      name: "Layer 3",
       height: 100,
       percent: 33.3,
       segments: [
@@ -89,7 +96,7 @@ export const defaultChartConfig: ChartConfig = {
     },
     {
       id: "L3",
-      name: "Layer 3",
+      name: "Layer 1",
       height: 140,
       percent: 33.4,
       segments: [

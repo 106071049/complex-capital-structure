@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { Fragment, useState } from "react"
 import { GripVertical, Trash2, Plus, AlertTriangle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -21,34 +21,43 @@ const PRESET_COLORS = [
   "#eab308", "#facc15", "#fde047", "#fef08a",
 ]
 
-// Helper function to get color for a segment based on its label
-const getColorForSegmentLabel = (label: string, config: ChartConfig): string => {
-  // First, check if this label already exists in any layer
+// Colour already used by another segment with the same label (same instrument = same colour)
+const findColorForLabel = (
+  label: string,
+  config: ChartConfig,
+  exclude: { layerId: string; segmentId: string }
+): string | null => {
+  const wanted = label.trim().toLowerCase()
+  if (!wanted) return null
   for (const layer of config.layers) {
     for (const segment of layer.segments) {
-      if (segment.label.toLowerCase() === label.toLowerCase()) {
+      if (layer.id === exclude.layerId && segment.id === exclude.segmentId) continue
+      if (segment.label.trim().toLowerCase() === wanted) {
         return segment.color
       }
     }
   }
-  
-  // If not found, find the first unused light color
+  return null
+}
+
+// Layers are numbered from the bottom of the triangle up. Names still following the
+// default "Layer N" pattern are kept in step with their position; custom names are left alone.
+const renumberLayers = (layers: Layer[]): Layer[] =>
+  layers.map((layer, index) =>
+    /^Layer \d+$/.test(layer.name) ? { ...layer, name: `Layer ${layers.length - index}` } : layer
+  )
+
+// First preset colour that no segment uses yet
+const pickUnusedColor = (config: ChartConfig): string => {
   const usedColors = new Set<string>()
   config.layers.forEach(layer => {
     layer.segments.forEach(segment => {
       usedColors.add(segment.color.toLowerCase())
     })
   })
-  
-  // Find first unused color from preset colors
-  for (const color of PRESET_COLORS) {
-    if (!usedColors.has(color.toLowerCase())) {
-      return color
-    }
-  }
-  
-  // If all preset colors are used, return light gray
-  return '#e5e7eb'
+  // Prefer the light tints: labels are drawn in black on top of them
+  const lightFirst = [...PRESET_COLORS.filter((_, i) => i % 4 >= 2), ...PRESET_COLORS.filter((_, i) => i % 4 < 2)]
+  return lightFirst.find(color => !usedColors.has(color.toLowerCase())) ?? '#e5e7eb'
 }
 
 export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPanelProps) {
@@ -60,23 +69,34 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
   const [isDragging, setIsDragging] = useState(false)
   const [editingPercent, setEditingPercent] = useState<{ [key: string]: string }>({})
   const [editingLayerPercent, setEditingLayerPercent] = useState<{ [key: string]: string }>({})
+  const [editingLayerValue, setEditingLayerValue] = useState<{ [key: string]: string }>({})
 
   const handleAddLayer = () => {
-    // Use light gray for new products
+    // A new layer goes on top of the triangle (the highest number) and takes its share
+    // from the layer that was on top, so the total stays the same
+    const topLayer = config.layers[0]
+    const topPercent = topLayer?.percent || 0
+    const newPercent = topLayer ? Math.min(10, Math.round((topPercent / 2) * 10) / 10) : 100
+
     const defaultSegment: Segment = {
       id: generateId(),
       label: 'Financial Instrument',
       percent: 100,
-      color: '#e5e7eb' // Light gray for new products
+      color: pickUnusedColor(config)
     }
     const newLayer: Layer = {
       id: generateId(),
       name: `Layer ${config.layers.length + 1}`,
       height: 100,
-      percent: 10, // Default 10% of total triangle area
+      percent: newPercent,
       segments: [defaultSegment]
     }
-    onChange({ ...config, layers: [...config.layers, newLayer] })
+    const existingLayers = config.layers.map((layer, index) =>
+      index === 0
+        ? { ...layer, percent: Math.max(0, Math.round((topPercent - newPercent) * 10) / 10) }
+        : layer
+    )
+    onChange({ ...config, layers: renumberLayers([newLayer, ...existingLayers]) })
   }
 
   const handleDeleteLayer = (layerId: string) => {
@@ -84,12 +104,47 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
       alert('至少需要保留一層')
       return
     }
-    const newLayers = config.layers.filter(l => l.id !== layerId)
+    const deletedIndex = config.layers.findIndex(l => l.id === layerId)
+    if (deletedIndex === -1) return
+    const deletedPercent = config.layers[deletedIndex].percent || 0
+    const remaining = config.layers.filter(l => l.id !== layerId)
+    // Hand the freed share to the neighbouring layer (the one above, or below for the top layer)
+    const receiverIndex = Math.max(0, deletedIndex - 1)
+    const deletedLayer = config.layers[deletedIndex]
+    const newLayers = remaining.map((layer, index) => {
+      if (index !== receiverIndex) return layer
+      const merged: Layer = { ...layer, percent: Math.round(((layer.percent || 0) + deletedPercent) * 10) / 10 }
+      // When the layer above absorbs the deleted one, its lower boundary becomes the deleted
+      // layer's lower boundary, so it takes over that breakpoint amount
+      if (deletedIndex > 0) {
+        if (deletedLayer.value !== undefined) {
+          merged.value = deletedLayer.value
+        } else {
+          delete merged.value
+        }
+      }
+      return merged
+    })
+    onChange({ ...config, layers: renumberLayers(newLayers) })
+  }
+
+  // Breakpoint amount at the boundary below a layer (shown on the chart next to the node)
+  const handleUpdateLayerValue = (layerId: string, rawValue: string) => {
+    const trimmed = rawValue.replace(/,/g, '').trim()
+    const numericValue = parseFloat(trimmed)
+    const newLayers = config.layers.map(layer => {
+      if (layer.id !== layerId) return layer
+      if (trimmed === '' || isNaN(numericValue) || numericValue < 0) {
+        const { value: _value, ...rest } = layer
+        return rest
+      }
+      return { ...layer, value: numericValue }
+    })
     onChange({ ...config, layers: newLayers })
   }
 
   const handleUpdateLayerName = (layerId: string, name: string) => {
-    const newLayers = config.layers.map(layer => 
+    const newLayers = config.layers.map(layer =>
       layer.id === layerId ? { ...layer, name } : layer
     )
     onChange({ ...config, layers: newLayers })
@@ -97,13 +152,13 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
 
   const handleUpdateLayerPercent = (layerId: string, percent: number) => {
     const clampedPercent = Math.max(0, Math.min(100, percent))
-    
+
     // Find the current layer index
     const currentLayerIndex = config.layers.findIndex(l => l.id === layerId)
     if (currentLayerIndex === -1) return
-    
+
     const lastLayerIndex = config.layers.length - 1
-    
+
     // Update layers
     const newLayers = config.layers.map((layer, index) => {
       if (layer.id === layerId) {
@@ -111,14 +166,14 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
       }
       return layer
     })
-    
+
     // If not editing the last layer, auto-calculate the last layer
     if (currentLayerIndex !== lastLayerIndex) {
       // Calculate sum of all layers except the last one
       const sumExceptLast = newLayers.reduce((sum, layer, index) => {
         return index === lastLayerIndex ? sum : sum + (layer.percent || 0)
       }, 0)
-      
+
       // Set last layer to remaining percentage (only if sum doesn't exceed 100%)
       if (sumExceptLast <= 100) {
         const remainingPercent = Math.max(0, 100 - sumExceptLast)
@@ -128,7 +183,7 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
         }
       }
     }
-    
+
     onChange({ ...config, layers: newLayers })
   }
 
@@ -144,24 +199,33 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
   const handleDrop = (targetLayerId: string, targetIndex?: number) => {
     if (!draggedItem) return
 
-    const newLayers = [...config.layers]
-    const sourceLayerIndex = newLayers.findIndex(l => l.id === draggedItem.layerId)
-    const targetLayerIndex = newLayers.findIndex(l => l.id === targetLayerId)
+    const sourceLayer = config.layers.find(l => l.id === draggedItem.layerId)
+    const targetLayer = config.layers.find(l => l.id === targetLayerId)
+    const movedSegment = sourceLayer?.segments[draggedItem.segmentIndex]
+    if (!sourceLayer || !targetLayer || !movedSegment) return
 
-    if (sourceLayerIndex === -1 || targetLayerIndex === -1) return
-
-    // Remove segment from source layer
-    const sourceLayer = newLayers[sourceLayerIndex]
-    const [movedSegment] = sourceLayer.segments.splice(draggedItem.segmentIndex, 1)
-
-    // Add segment to target layer
-    const targetLayer = newLayers[targetLayerIndex]
-    const insertIndex = targetIndex !== undefined ? targetIndex : targetLayer.segments.length
-    targetLayer.segments.splice(insertIndex, 0, movedSegment)
-
-    // Normalize percentages for both layers
-    sourceLayer.segments = normalizeSegments(sourceLayer.segments)
-    targetLayer.segments = normalizeSegments(targetLayer.segments)
+    let newLayers: Layer[]
+    if (sourceLayer.id === targetLayer.id) {
+      // Reorder inside one layer: percentages stay as they are
+      const segments = sourceLayer.segments.filter((_, i) => i !== draggedItem.segmentIndex)
+      const insertIndex = targetIndex !== undefined ? Math.min(targetIndex, segments.length) : segments.length
+      segments.splice(insertIndex, 0, movedSegment)
+      newLayers = config.layers.map(layer => (layer.id === sourceLayer.id ? { ...layer, segments } : layer))
+    } else {
+      // Move to another layer: both layers are rescaled back to 100%
+      const sourceSegments = sourceLayer.segments.filter((_, i) => i !== draggedItem.segmentIndex)
+      // Segment ids only need to be unique inside a layer
+      const idTaken = targetLayer.segments.some(seg => seg.id === movedSegment.id)
+      const incoming = idTaken ? { ...movedSegment, id: generateId() } : movedSegment
+      const targetSegments = [...targetLayer.segments]
+      const insertIndex = targetIndex !== undefined ? targetIndex : targetSegments.length
+      targetSegments.splice(insertIndex, 0, incoming)
+      newLayers = config.layers.map(layer => {
+        if (layer.id === sourceLayer.id) return { ...layer, segments: normalizeSegments(sourceSegments) }
+        if (layer.id === targetLayer.id) return { ...layer, segments: normalizeSegments(targetSegments) }
+        return layer
+      })
+    }
 
     onChange({ ...config, layers: newLayers })
     setDraggedItem(null)
@@ -186,24 +250,24 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
     const newLayers = config.layers.map(layer => {
       if (layer.id === layerId) {
         const newSegmentPercent = 10 // 新產品預設佔 10%
-        
+
         // 計算其他 segments 需要縮減的比例
         const totalExistingPercent = layer.segments.reduce((sum, s) => sum + s.percent, 0)
         const scaleFactor = totalExistingPercent > 0 ? (100 - newSegmentPercent) / totalExistingPercent : 0
-        
+
         // 按比例縮減現有 segments
         const adjustedSegments = layer.segments.map(seg => ({
           ...seg,
           percent: seg.percent * scaleFactor
         }))
-        
+
         const newSegment: Segment = {
           id: generateId(),
           label: `Segment ${layer.segments.length + 1}`,
           percent: newSegmentPercent,
-          color: '#e5e7eb' // Light gray for new products
+          color: pickUnusedColor(config)
         }
-        
+
         return {
           ...layer,
           segments: [...adjustedSegments, newSegment]
@@ -220,10 +284,27 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
     field: keyof Segment,
     value: string | number
   ) => {
+    // Changing a colour recolours the same instrument in every layer
+    if (field === 'color') {
+      const edited = config.layers.find(l => l.id === layerId)?.segments[segmentIndex]
+      if (!edited) return
+      const editedLabel = edited.label.trim().toLowerCase()
+      const newLayers = config.layers.map(layer => ({
+        ...layer,
+        segments: layer.segments.map((seg, i) => {
+          const isEdited = layer.id === layerId && i === segmentIndex
+          const sameInstrument = editedLabel !== '' && seg.label.trim().toLowerCase() === editedLabel
+          return isEdited || sameInstrument ? { ...seg, color: value as string } : seg
+        })
+      }))
+      onChange({ ...config, layers: newLayers })
+      return
+    }
+
     const newLayers = config.layers.map(layer => {
       if (layer.id === layerId) {
         const lastSegmentIndex = layer.segments.length - 1
-        
+
         let newSegments = layer.segments.map((seg, i) => {
           if (i === segmentIndex) {
             if (field === 'percent') {
@@ -231,23 +312,24 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
               const clampedPercent = Math.max(0, Math.min(100, newPercent))
               return { ...seg, percent: clampedPercent }
             }
-            // If changing label, also update color to match other segments with same label
+            // Renaming to an instrument that already exists adopts its colour;
+            // otherwise the segment keeps the colour it has
             if (field === 'label') {
-              const newColor = getColorForSegmentLabel(value as string, config)
-              return { ...seg, label: value as string, color: newColor }
+              const matchedColor = findColorForLabel(value as string, config, { layerId, segmentId: seg.id })
+              return { ...seg, label: value as string, color: matchedColor ?? seg.color }
             }
-            return { ...seg, [field]: value }
+            return { ...seg, [field]: value } as Segment
           }
           return seg
         })
-        
+
         // Intelligent default: if not editing the last segment and field is percent, auto-calculate last segment
         if (field === 'percent' && segmentIndex !== lastSegmentIndex && layer.segments.length > 1) {
           // Calculate sum of all segments except the last one
           const sumExceptLast = newSegments.reduce((sum, seg, i) => {
             return i === lastSegmentIndex ? sum : sum + seg.percent
           }, 0)
-          
+
           // Set last segment to remaining percentage (only if sum doesn't exceed 100%)
           if (sumExceptLast <= 100) {
             const remainingPercent = Math.max(0, 100 - sumExceptLast)
@@ -257,7 +339,7 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
             }
           }
         }
-        
+
         return { ...layer, segments: newSegments }
       }
       return layer
@@ -277,7 +359,8 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
 
   // Calculate total percentage
   const totalPercent = config.layers.reduce((sum, layer) => sum + (layer.percent || 0), 0)
-  const isOverLimit = totalPercent > 100
+  const isOverLimit = totalPercent > 100.05
+  const isUnderLimit = totalPercent < 99.95
 
   const numberInputClass =
     "no-spinner h-8 w-full rounded-md border border-input bg-background pl-2 pr-6 text-right text-xs tabular-nums text-foreground outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -293,7 +376,7 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
         <div className="flex items-baseline justify-between">
           <span className="text-xs font-medium text-muted-foreground">
             各層總和
-            <span className="ml-1.5 font-normal">共 {config.layers.length} 層</span>
+            <span className="ml-1.5 font-normal">共 {config.layers.length} 層，編號由底層往上</span>
           </span>
           <span
             className={`text-lg font-semibold tabular-nums leading-none ${
@@ -322,15 +405,37 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
             總和超過 100%，請調整各層百分比
           </p>
         )}
+        {isUnderLimit && (
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-amber-700">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            尚有 {(100 - totalPercent).toFixed(1)}% 未分配，圖表會依各層比例放大顯示
+          </p>
+        )}
       </div>
+
+      {/* Add Layer Button */}
+      <Button
+        onClick={handleAddLayer}
+        className="h-10 w-full border-dashed text-xs text-muted-foreground hover:text-foreground"
+        variant="outline"
+      >
+        <Plus className="h-4 w-4" />
+        在頂端新增層級
+      </Button>
 
       {config.layers.map((layer, layerIndex) => {
         const segmentsTotal = layer.segments.reduce((sum, seg) => sum + seg.percent, 0)
         const isSegmentsTotalValid = Math.abs(segmentsTotal - 100) < 0.1
 
+        const isLastLayer = layerIndex === config.layers.length - 1
+        // Share of the total that lies below this layer's lower boundary
+        const cumulativeBelow = config.layers
+          .slice(layerIndex + 1)
+          .reduce((sum, l) => sum + (l.percent || 0), 0)
+
         return (
+          <Fragment key={layer.id}>
           <div
-            key={layer.id}
             className="rounded-lg border border-border bg-card shadow-xs"
             onDragOver={handleDragOver}
             onDrop={(e) => {
@@ -341,7 +446,7 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
             {/* Layer header */}
             <div className="flex items-center gap-2 p-2.5 pb-2">
               <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-[11px] font-semibold text-primary tabular-nums">
-                {layerIndex + 1}
+                {config.layers.length - layerIndex}
               </span>
               <input
                 value={layer.name}
@@ -541,18 +646,48 @@ export function DraggableSegmentPanel({ config, onChange }: DraggableSegmentPane
               </Button>
             </div>
           </div>
+
+          {/* Breakpoint between this layer and the next one */}
+          {!isLastLayer && (
+            <div className="flex items-center gap-2 px-1">
+              <div className="h-px w-3 bg-border" />
+              <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
+                Breakpoint
+                <span className="ml-1 font-normal tabular-nums">累計 {cumulativeBelow.toFixed(1)}%</span>
+              </span>
+              <div className="h-px flex-1 bg-border" />
+              <input
+                type="text"
+                inputMode="decimal"
+                value={editingLayerValue[layer.id] ?? (layer.value !== undefined ? layer.value.toLocaleString('en-US') : '')}
+                onChange={(e) => {
+                  setEditingLayerValue({
+                    ...editingLayerValue,
+                    [layer.id]: e.target.value.replace(/[^0-9.,]/g, '')
+                  })
+                }}
+                onBlur={(e) => {
+                  handleUpdateLayerValue(layer.id, e.target.value)
+                  const next = { ...editingLayerValue }
+                  delete next[layer.id]
+                  setEditingLayerValue(next)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur()
+                  }
+                }}
+                placeholder="輸入金額"
+                title="此分界點的金額，會顯示在圖上的 Breakpoint 節點旁"
+                aria-label={`${layer.name} 下方的 Breakpoint 金額`}
+                className="h-7 w-28 shrink-0 rounded-md border border-input bg-background px-2 text-right text-xs tabular-nums text-foreground outline-none transition-[color,box-shadow] placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              />
+            </div>
+          )}
+          </Fragment>
         )
       })}
 
-      {/* Add Layer Button */}
-      <Button
-        onClick={handleAddLayer}
-        className="h-10 w-full border-dashed text-xs text-muted-foreground hover:text-foreground"
-        variant="outline"
-      >
-        <Plus className="h-4 w-4" />
-        新增層級
-      </Button>
     </div>
   )
 }

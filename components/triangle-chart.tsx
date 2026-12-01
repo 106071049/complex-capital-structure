@@ -25,22 +25,19 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
     const [draggedNodeValue, setDraggedNodeValue] = useState<string | null>(null)
     const [editingNode, setEditingNode] = useState<string | null>(null)
     const [editingValue, setEditingValue] = useState<string>('')
-    const [isPanning, setIsPanning] = useState(false)
-    const [panOffset, setPanOffset] = useState({ x: 0, y: 0 })
-    const [panStart, setPanStart] = useState({ x: 0, y: 0 })
     const { canvas, axes, fan, layers, legend, typography } = config
     const fontSize = typography?.fontSize ?? 14
     const fontFamily = typography?.fontFamily ?? "Arial, sans-serif"
 
     const displayMode = config.displayMode || "normal"
     const heightMultiplier = displayMode === "tall" ? 2.5 : 1
-    
+
     const scaledWidth = canvas.width * scale
     const scaledHeight = canvas.height * heightMultiplier * scale
 
     // Calculate the fan geometry
     const geometry = useMemo(() => {
-      
+
       const padding = { left: 60, right: legend.enabled ? 280 : 40, top: 40, bottom: 60 }
       const chartWidth = canvas.width - padding.left - padding.right
       const baseChartHeight = canvas.height - padding.top - padding.bottom
@@ -104,35 +101,30 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
     // Parse formatted number string to number (handles "1000", "50%", and "1000 (50%)" formats)
     const parseFormattedNumber = (str: string, topValue?: number): number => {
       const trimmed = str.trim()
-      console.log('parseFormattedNumber input:', trimmed)
-      
+
       // Check if input has format "number (percentage%)" - extract the number part before parenthesis
       const parenMatch = trimmed.match(/^([0-9,]+)\s*\(/)
       if (parenMatch) {
         const numberPart = parenMatch[1]
-        console.log('Matched number part:', numberPart)
         const withoutCommas = numberPart.replace(/,/g, '')
-        console.log('Without commas:', withoutCommas)
         const result = parseFloat(withoutCommas) || 0
-        console.log('Parse result:', result)
         return result
       }
-      
+
       // Check if input is a percentage only
       if (trimmed.includes('%') && !trimmed.includes('(')) {
         const percentValue = parseFloat(trimmed.replace(/%/g, '').replace(/,/g, ''))
         if (isNaN(percentValue)) return 0
-        
+
         // Convert percentage to actual value based on top layer value
         if (topValue && topValue > 0) {
           return (percentValue / 100) * topValue
         }
         return 0
       }
-      
+
       // Regular number input
       const result = parseFloat(trimmed.replace(/,/g, '')) || 0
-      console.log('Regular number parse result:', result)
       return result
     }
 
@@ -149,17 +141,59 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
 
     // Handle value update
     const handleValueUpdate = (layerId: string, value: string) => {
-      console.log('handleValueUpdate called:', { layerId, value })
-      if (!onChange) {
-        console.log('No onChange handler')
+      if (!onChange) return
+
+      const editedLayer = layers.find((layer) => layer.id === layerId)
+
+      // Total value (100%), known when a layer carries both a cumulative amount and percentage
+      const referenceLayer = layers.find(
+        (layer) => layer.cumulativeAmount !== undefined && layer.cumulativePercent !== undefined && layer.cumulativePercent > 0
+      )
+      const totalValue = referenceLayer
+        ? ((referenceLayer.cumulativeAmount as number) / (referenceLayer.cumulativePercent as number)) * 100
+        : undefined
+
+      const trimmedValue = value.trim()
+      const isPercentOnly = trimmedValue.includes('%') && !trimmedValue.includes('(')
+      if (isPercentOnly && !totalValue) {
+        toast.error('無法以百分比換算金額', {
+          description: '目前沒有總金額可供換算，請直接輸入金額',
+          duration: 4000,
+        })
+        setEditingNode(null)
+        setEditingValue('')
         return
       }
-      
-      // Get top layer value for percentage conversion
-      const topLayerValue = geometry.layerBoundaries[0]?.layer.value
-      const numericValue = parseFormattedNumber(value, topLayerValue)
-      console.log('Parsed numeric value:', numericValue)
-      
+
+      // Emptying the field removes the breakpoint amount
+      if (trimmedValue === '') {
+        onChange({
+          ...config,
+          layers: layers.map((layer) => {
+            if (layer.id !== layerId) return layer
+            const { value: _value, cumulativeAmount: _amount, ...rest } = layer
+            return editedLayer?.cumulativePercent !== undefined ? { ...rest, cumulativePercent: layer.cumulativePercent } : rest
+          }),
+        })
+        setEditingNode(null)
+        setEditingValue('')
+        return
+      }
+
+      const numericValue = parseFormattedNumber(value, totalValue)
+
+      // "1,200 (30%)": the percentage in parentheses overrides the stored cumulative percentage
+      const percentMatch = trimmedValue.match(/\(\s*([0-9.,]+)\s*%?\s*\)/)
+      const typedPercent = percentMatch ? parseFloat(percentMatch[1].replace(/,/g, '')) : NaN
+      let nextCumulativePercent = editedLayer?.cumulativePercent
+      if (nextCumulativePercent !== undefined) {
+        if (!isNaN(typedPercent)) {
+          nextCumulativePercent = typedPercent
+        } else if (isPercentOnly) {
+          nextCumulativePercent = parseFloat(trimmedValue.replace(/[%,]/g, ''))
+        }
+      }
+
       // Only validate that value cannot be negative
       if (numericValue < 0) {
         toast.error('數值驗證失敗', {
@@ -170,26 +204,26 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
         setEditingValue('')
         return
       }
-      
+
       // No validation for low-to-high order - allow free editing
       const updatedLayers = layers.map(layer => {
         if (layer.id === layerId) {
           // Update both value and cumulativeAmount (for calculation file mode)
-          return { 
-            ...layer, 
+          return {
+            ...layer,
             value: numericValue,
-            cumulativeAmount: numericValue
+            cumulativeAmount: numericValue,
+            ...(nextCumulativePercent !== undefined ? { cumulativePercent: nextCumulativePercent } : {})
           }
         }
         return layer
       })
-      console.log('Updated layers:', updatedLayers)
-      
+
       onChange({
         ...config,
         layers: updatedLayers
       })
-      
+
       setEditingNode(null)
       setEditingValue('')
     }
@@ -225,17 +259,17 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
       const calculateRatioForArea = (cumulativeAreaPercent: number): number => {
         if (cumulativeAreaPercent <= 0) return 0
         if (cumulativeAreaPercent >= 1) return 1
-        
+
         // Total trapezoid area:
         const totalArea = 0.5 * layerHeight * (topWidth + bottomWidth)
         const targetArea = cumulativeAreaPercent * totalArea
-        
+
         // The area calculation depends on whether we're still on the top edge (t <= 1)
         // or have extended to the right edge (t > 1)
-        
+
         // First, calculate the maximum area we can get from just the top edge (when t = 1)
         const maxTopEdgeArea = 0.5 * layerHeight * topWidth
-        
+
         if (targetArea <= maxTopEdgeArea) {
           // We're still on the top edge, use simple formula
           // A(t) = 0.5 * layerHeight * topWidth * t
@@ -247,23 +281,23 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
           // The area beyond the top edge forms a quadrilateral
           // We need to find the position s along the right edge (0 <= s <= 1)
           // such that the total area equals targetArea
-          
+
           // Area = maxTopEdgeArea + area of quadrilateral on right edge
           // Quadrilateral vertices: top-right corner, point at s on right edge, origin, top-left corner
           // But this is getting complex. Let's use a different approach.
-          
+
           // Actually, we should return a value > 1 to indicate we're on the right edge
           // and handle this in the drawing logic
           const remainingArea = targetArea - maxTopEdgeArea
-          
+
           // The remaining area is along the right edge
           // This forms a triangle from origin to top-right to point on right edge
           // Area of this triangle = 0.5 * bottomWidth * (layerHeight * s)
           // where s is the ratio along the right edge
-          
+
           // Solve: 0.5 * bottomWidth * layerHeight * s = remainingArea
           const s = remainingArea / (0.5 * bottomWidth * layerHeight)
-          
+
           // Return 1 + s to indicate we're on the right edge
           return 1.0 + Math.min(1.0, s)
         }
@@ -282,7 +316,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
         // Calculate the ratio for area-based distribution
         const startRatio = calculateRatioForArea(startPercent)
         let endRatio = calculateRatioForArea(endPercent)
-        
+
         // For the last segment, ensure it extends to the bottom-right corner
         if (segIndex === layer.segments.length - 1) {
           endRatio = 2.0 // 2.0 means bottom of right edge
@@ -299,31 +333,21 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
             return maxTopEdgeArea + rightEdgeArea
           }
         }
-        
+
         const startArea = calculateActualArea(startRatio)
         const endArea = calculateActualArea(endRatio)
         const debugSegmentArea = endArea - startArea
         const totalArea = 0.5 * layerHeight * (topWidth + bottomWidth)
         const actualPercent = (debugSegmentArea / totalArea) * 100
-        
-        // Log if there's a significant discrepancy
-        if (Math.abs(actualPercent - segment.percent) > 0.1) {
-          console.log(`Layer ${layer.name}, Segment ${segment.label}: Expected ${segment.percent}%, Got ${actualPercent.toFixed(2)}%`)
-          console.log(`  startRatio: ${startRatio.toFixed(4)}, endRatio: ${endRatio.toFixed(4)}`)
-          console.log(`  topWidth: ${topWidth.toFixed(2)}, bottomWidth: ${bottomWidth.toFixed(2)}`)
-          console.log(`  actualPercent: ${actualPercent.toFixed(2)}%`)
-        }
-        
-        // Calculate segment area for label positioning (reuse calculated values)
-        const segmentArea = debugSegmentArea
+
 
         // Calculate points based on ratio values
         // If ratio <= 1: point is on top edge
         // If ratio > 1: point is on right edge, with (ratio - 1) being the position along right edge
-        
+
         let startPoint: { x: number; y: number }
         let endPoint: { x: number; y: number }
-        
+
         if (startRatio <= 1.0) {
           // Start point is on top edge
           startPoint = {
@@ -338,7 +362,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
             y: layerTopRightY + layerHeight * s
           }
         }
-        
+
         if (endRatio <= 1.0) {
           // End point is on top edge
           endPoint = {
@@ -356,7 +380,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
 
         // Create polygon points based on segment position
         let points: string
-        
+
         if (startRatio <= 1.0 && endRatio <= 1.0) {
           // Both points on top edge - simple triangle
           points = [
@@ -385,7 +409,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
         // Use proper centroid calculation based on polygon shape
         let centerX: number
         let centerY: number
-        
+
         if (startRatio <= 1.0 && endRatio <= 1.0) {
           // Triangle: simple average of three points
           centerX = (layerOriginX + startPoint.x + endPoint.x) / 3
@@ -479,7 +503,14 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
         const labelKey = `${layer.id}-${segment.id}`
         const customPos = labelPositions[labelKey]
         const hasCustomPosition = !!customPos
-        
+
+        // White text on dark fills, as long as the label still sits on its own segment
+        const hex = /^#([0-9a-f]{6})$/i.exec(segment.color || '')
+        const luminance = hex
+          ? (0.299 * parseInt(hex[1].slice(0, 2), 16) + 0.587 * parseInt(hex[1].slice(2, 4), 16) + 0.114 * parseInt(hex[1].slice(4, 6), 16)) / 255
+          : 1
+        const labelFill = !hasCustomPosition && luminance < 0.5 ? '#ffffff' : '#111111'
+
         // Use custom position or default position
         const labelX = customPos?.x ?? centerX
         const labelY = customPos?.y ?? centerY
@@ -489,15 +520,15 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
           if (!onLabelPositionChange) return
           e.stopPropagation()
           setDraggedLabel(labelKey)
-          
+
           const svg = (e.target as SVGElement).ownerSVGElement
           if (!svg) return
-          
+
           const pt = svg.createSVGPoint()
           pt.x = e.clientX
           pt.y = e.clientY
           const svgP = pt.matrixTransform(svg.getScreenCTM()?.inverse())
-          
+
           setDragOffset({
             x: svgP.x - labelX,
             y: svgP.y - labelY
@@ -528,10 +559,10 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
         // Check if label should be hidden based on percentage threshold
         const hideLabelsBelow = config.hideLabelsBelow || 0
         const shouldShowLabel = segment.label && segment.percent >= hideLabelsBelow
-        
+
         if (shouldShowLabel) {
           segmentLabels.push(
-            <g 
+            <g
               key={labelKey}
               onMouseEnter={() => setHoveredSegment(labelKey)}
               onMouseLeave={() => setHoveredSegment(null)}
@@ -539,7 +570,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
               {/* Draggable label */}
               <g
                 onMouseDown={handleLabelMouseDown}
-                style={{ 
+                style={{
                   cursor: onLabelPositionChange ? 'move' : 'default',
                   transform: (isHovered && !draggedLabel) ? 'scale(1.05)' : 'scale(1)',
                   transformOrigin: `${labelX}px ${labelY}px`,
@@ -553,18 +584,18 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                   const dx = labelX - centerX
                   const dy = labelY - centerY
                   const distance = Math.sqrt(dx * dx + dy * dy)
-                  
+
                   // Only show leader line if label has been moved significantly (more than 10 pixels from center)
                   if (distance < 10) return null
-                  
+
                   // Stop the line before reaching the text (leave a gap)
                   const gap = (isHovered && !draggedLabel) ? 40 : 35
                   const ratio = distance > gap ? (distance - gap) / distance : 0
-                  
+
                   // Calculate the end point of the line (before the text)
                   const lineEndX = centerX + dx * ratio
                   const lineEndY = centerY + dy * ratio
-                  
+
                   return (
                     <line
                       x1={centerX}
@@ -600,8 +631,9 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                   y={labelY}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  className="fill-foreground font-medium"
-                  style={{ 
+                  className="font-medium"
+                  fill={labelFill}
+                  style={{
                     fontSize: fontSize * 0.85,
                     fontFamily: fontFamily,
                     fontWeight: (isHovered && !draggedLabel) ? 600 : 500,
@@ -672,16 +704,17 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
 
       const items: JSX.Element[] = []
 
-      layers.forEach((layer, layerIndex) => {
-        // Skip the first layer (Layer 1) in the legend
-        if (layerIndex === 0) {
+      // Listed in numbering order: the bottom layer (Layer 1) first
+      const legendLayers = layers.map((layer, layerIndex) => ({ layer, layerIndex })).reverse()
+      legendLayers.forEach(({ layer, layerIndex }, legendIndex) => {
+        // Layers without any labelled segment (e.g. the empty top layer generated in
+        // calculation file mode) have nothing to show in the legend
+        if (!layer.segments.some((segment) => segment.label)) {
           return
         }
-        
-        // Display layer number minus 1 (Layer 2 becomes Layer 1, etc.)
-        const displayLayerNumber = layerIndex
-        const displayLayerName = `Layer ${displayLayerNumber}`
-        
+
+        const displayLayerName = layer.name || `Layer ${layers.length - layerIndex}`
+
         items.push(
           <text
             key={`legend-title-${layer.id}`}
@@ -700,7 +733,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
           if (!segment.label) {
             return
           }
-          
+
           items.push(
             <g key={`legend-${layer.id}-${segment.id}`}>
               <rect x={legendX} y={legendY - 10} width={12} height={12} fill={segment.color} rx={2} />
@@ -712,7 +745,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
           legendY += 16
         })
 
-        if (layerIndex < layers.length - 1) {
+        if (legendIndex < legendLayers.length - 1) {
           legendY += 10
         }
       })
@@ -721,7 +754,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
     }
 
     const viewBoxHeight = canvas.height * heightMultiplier
-    
+
     return (
       <svg
         ref={ref}
@@ -736,7 +769,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
             pt.x = e.clientX
             pt.y = e.clientY
             const svgP = pt.matrixTransform(svg.getScreenCTM()?.inverse())
-            
+
             if (onLabelPositionChange) {
               onLabelPositionChange({
                 ...labelPositions,
@@ -752,7 +785,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
             pt.x = e.clientX
             pt.y = e.clientY
             const svgP = pt.matrixTransform(svg.getScreenCTM()?.inverse())
-            
+
             if (onNodeValuePositionChange) {
               onNodeValuePositionChange({
                 ...nodeValuePositions,
@@ -762,49 +795,27 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                 }
               })
             }
-          } else if (isPanning) {
-            const svg = e.currentTarget
-            const pt = svg.createSVGPoint()
-            pt.x = e.clientX
-            pt.y = e.clientY
-            const svgP = pt.matrixTransform(svg.getScreenCTM()?.inverse())
-            setPanOffset({
-              x: svgP.x - panStart.x,
-              y: svgP.y - panStart.y
-            })
           }
         }}
         onMouseUp={() => {
           setDraggedLabel(null)
           setDraggedNodeValue(null)
-          setIsPanning(false)
         }}
         onMouseLeave={() => {
           setDraggedLabel(null)
           setDraggedNodeValue(null)
-          setIsPanning(false)
         }}
       >
         {/* Background */}
-        <rect 
-          width={canvas.width} 
-          height={viewBoxHeight} 
+        <rect
+          width={canvas.width}
+          height={viewBoxHeight}
           fill="transparent"
-          style={{ cursor: isPanning ? 'grabbing' : 'grab' }}
-          onMouseDown={(e) => {
-            const svg = e.currentTarget.ownerSVGElement
-            if (!svg) return
-            const pt = svg.createSVGPoint()
-            pt.x = e.clientX
-            pt.y = e.clientY
-            const svgP = pt.matrixTransform(svg.getScreenCTM()?.inverse())
-            setIsPanning(true)
-            setPanStart({ x: svgP.x - panOffset.x, y: svgP.y - panOffset.y })
-          }}
+          data-chart-background="true"
         />
 
-        {/* Main content group with pan transform */}
-        <g transform={`translate(${panOffset.x}, ${panOffset.y})`}>
+        {/* Main content group */}
+        <g>
 
         {/* Axes - L-shaped connected axes */}
         {(axes.showY || axes.showX) && (
@@ -835,7 +846,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                 </text>
               </>
             )}
-            
+
             {/* X-axis (horizontal) */}
             {axes.showX && (
               <>
@@ -921,10 +932,12 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
               const isHovered = hoveredNode === nodeId
               const isEditing = editingNode === layerData.layer.id
               const hasValue = layerData.layer.value !== undefined && layerData.layer.value !== null
-              
-              // Skip first layer (top) and last layer (bottom) - hide endpoint breakpoints
-              if (index === 0 || index === geometry.layerBoundaries.length - 1) return null
-              
+
+              // A node marks the boundary below a layer. The bottom layer ends at the origin
+              // and a zero-height layer at the top ends at the apex: neither is a breakpoint.
+              if (index === geometry.layerBoundaries.length - 1) return null
+              if (nodeY - geometry.endY < 0.5) return null
+
               return (
                 <g key={nodeId}>
                   {/* Invisible larger hit area for easier hovering */}
@@ -967,18 +980,16 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                       }}
                     />
                   )}
-                  
+
                   {/* Value display or input - only show if showBreakpoints is true */}
                   {showBreakpoints && hasValue && !isEditing && (() => {
                     const valueId = `value-${layerData.layer.id}`
-                    const defaultPos = { x: nodeX - 100, y: nodeY }
-                    const valuePos = nodeValuePositions[valueId] || defaultPos
-                    
+
                     // Use stored cumulative percentage if available (from calculation file mode)
                     // Otherwise calculate from bottom to current layer
                     let cumulativePercent = 0
                     let cumulativeAmount = layerData.layer.value || 0
-                    
+
                     if (layerData.layer.cumulativePercent !== undefined) {
                       // Use pre-calculated cumulative percentage from calculation file
                       cumulativePercent = layerData.layer.cumulativePercent
@@ -988,7 +999,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                       // Note: We sum from bottom up to current layer (excluding layer 0 which is 100%)
                       const currentLayerIndex = index
                       const totalLayers = geometry.layerBoundaries.length
-                      
+
                       // Sum percentages from bottom (last layer) to current layer
                       // Start from the last layer and go up to current layer
                       for (let i = totalLayers - 1; i > currentLayerIndex; i--) {
@@ -997,17 +1008,28 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                       }
                       cumulativeAmount = layerData.layer.value || 0
                     }
-                    
+
                     // Format display: show "cumulativeAmount (cumulativePercent%)"
                     const formattedValue = `${formatNumber(cumulativeAmount)} (${cumulativePercent.toFixed(2)}%)`
-                    
+
                     // Calculate box dimensions based on text length
                     const textWidth = formattedValue.length * (fontSize * 0.5)
                     const boxWidth = textWidth + 16
                     const boxHeight = fontSize * 1.5
+
+                    // By default the box sits just left of its node, clear of the chart.
+                    // Near the origin there is no room on the left: keep it on the canvas
+                    // and lift it above the node instead.
+                    const defaultBoxX = Math.max(4, nodeX - 14 - boxWidth)
+                    const overlapsNode = defaultBoxX + boxWidth > nodeX - 8
+                    const defaultPos = {
+                      x: defaultBoxX + 30,
+                      y: overlapsNode ? nodeY - boxHeight - 6 : nodeY,
+                    }
+                    const valuePos = nodeValuePositions[valueId] || defaultPos
                     const boxX = valuePos.x - 30
                     const boxY = valuePos.y - boxHeight / 2
-                    
+
                     return (
                       <>
                         {/* Solid line connecting node to value box */}
@@ -1020,19 +1042,19 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                           strokeWidth={1.5}
                           style={{ pointerEvents: 'none' }}
                         />
-                        
+
                         {/* Draggable value box */}
                         <g
                           style={{ cursor: 'move' }}
                           onMouseDown={(e) => {
                             const svg = e.currentTarget.ownerSVGElement
                             if (!svg) return
-                            
+
                             const pt = svg.createSVGPoint()
                             pt.x = e.clientX
                             pt.y = e.clientY
                             const svgP = pt.matrixTransform(svg.getScreenCTM()?.inverse())
-                            
+
                             setDraggedNodeValue(valueId)
                             setDragOffset({
                               x: svgP.x - valuePos.x,
@@ -1054,7 +1076,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                             strokeWidth={1.5}
                             rx={3}
                           />
-                          
+
                           {/* Value text */}
                           <text
                             x={boxX + boxWidth / 2}
@@ -1075,7 +1097,7 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                       </>
                     )
                   })()}
-                  
+
                   {isEditing && (
                     <foreignObject
                       x={nodeX - 200}
