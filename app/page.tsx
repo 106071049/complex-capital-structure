@@ -344,6 +344,44 @@ export default function TriangleBuilderPage() {
     } catch (error) {
       console.error("Failed to restore autosave:", error)
     }
+
+    // A link produced by the chart API carries the chart in its hash: open it in the
+    // matching mode (it replaces that mode's autosaved chart), then clean the address bar.
+    try {
+      const params = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+      const encoded = params.get('config')
+      if (encoded) {
+        const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/')
+        const bytes = Uint8Array.from(window.atob(base64), (char) => char.charCodeAt(0))
+        const linked = importFromJSON(new TextDecoder().decode(bytes))
+        if (linked) {
+          const { layout, ...chartConfig } = linked
+          const linkedMode = params.get('mode') === 'post-case' ? 'calculation' : 'precase'
+          skipLabelResetRef.current[linkedMode] = chartConfig.layers.length !== defaultChartConfig.layers.length
+          if (linkedMode === 'calculation') {
+            setCalculationConfig(chartConfig)
+            setCalculationLabelPositions(layout?.labelPositions ?? {})
+            setCalculationNodeValuePositions(layout?.nodeValuePositions ?? {})
+          } else {
+            setPrecaseConfig(chartConfig)
+            setPrecaseLabelPositions(layout?.labelPositions ?? {})
+            setPrecaseNodeValuePositions(layout?.nodeValuePositions ?? {})
+          }
+          setActiveTab(linkedMode)
+          setPreviousMode(linkedMode)
+          toast.success("已載入傳入的資本結構圖", {
+            description: `層級數：${chartConfig.layers.length}`,
+            duration: 4000,
+          })
+        } else {
+          toast.error("連結中的圖表資料無法讀取", { duration: 4000 })
+        }
+        window.history.replaceState(null, '', window.location.pathname + window.location.search)
+      }
+    } catch (error) {
+      console.error("Failed to load chart from link:", error)
+      toast.error("連結中的圖表資料無法讀取", { duration: 4000 })
+    }
     setHydrated(true)
   }, [])
 

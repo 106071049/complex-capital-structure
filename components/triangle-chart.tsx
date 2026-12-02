@@ -1010,7 +1010,9 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                     }
 
                     // Format display: show "cumulativeAmount (cumulativePercent%)"
-                    const formattedValue = `${formatNumber(cumulativeAmount)} (${cumulativePercent.toFixed(2)}%)`
+                    const formattedValue = config.breakpointDisplay === 'amount'
+                      ? formatNumber(cumulativeAmount)
+                      : `${formatNumber(cumulativeAmount)} (${cumulativePercent.toFixed(2)}%)`
 
                     // Calculate box dimensions based on text length
                     const textWidth = formattedValue.length * (fontSize * 0.5)
@@ -1062,7 +1064,11 @@ export const TriangleChart = forwardRef<SVGSVGElement, TriangleChartProps>(
                             })
                           }}
                           onDoubleClick={() => {
-                            handleNodeClick(layerData.layer.id, cumulativeAmount, cumulativePercent)
+                            handleNodeClick(
+                              layerData.layer.id,
+                              cumulativeAmount,
+                              config.breakpointDisplay === 'amount' ? undefined : cumulativePercent
+                            )
                           }}
                         >
                           {/* Box background and border */}

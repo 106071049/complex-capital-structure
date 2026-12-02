@@ -50,6 +50,9 @@ export interface ChartConfig {
   }
   displayMode?: "normal" | "tall" // Display mode: normal or tall (elongated)
   hideLabelsBelow?: number // Hide labels for segments below this percentage (0 = show all)
+  // What a breakpoint box shows. "amount" is for charts whose total value is unknown,
+  // where a cumulative percentage would only reflect the schematic layer heights.
+  breakpointDisplay?: "amount-percent" | "amount"
   typography: {
     fontSize: number
     fontFamily: string
